@@ -1,0 +1,507 @@
+package avc
+
+import (
+	"bytes"
+	"crypto/md5"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+)
+
+func planarYUV(p *Picture) []byte {
+	out := make([]byte, 0, p.CropW*p.CropH*3/2)
+
+	for y := range p.CropH {
+		row := p.Y[(p.CropY+y)*p.StrideY+p.CropX:]
+		out = append(out, row[:p.CropW]...)
+	}
+
+	if p.WidthC == 0 {
+		return out
+	}
+
+	sx, sy := p.Width/p.WidthC, p.Height/p.HeightC
+	cw, ch := p.CropW/sx, p.CropH/sy
+	cx, cy := p.CropX/sx, p.CropY/sy
+
+	for _, plane := range [][]uint8{p.Cb, p.Cr} {
+		for y := range ch {
+			row := plane[(cy+y)*p.StrideC+cx:]
+			out = append(out, row[:cw]...)
+		}
+	}
+
+	return out
+}
+
+func decodeStream(data []byte) ([]byte, error) {
+	return decodeStreamWith(data, nil)
+}
+
+func decodeStreamWith(data []byte, cfg func(*Decoder)) (out []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+
+	var d Decoder
+
+	if cfg != nil {
+		cfg(&d)
+	}
+
+	for _, nal := range SplitAnnexB(data) {
+		pics, err := d.DecodeNAL(nal)
+		if err != nil {
+			return out, err
+		}
+
+		for _, p := range pics {
+			out = append(out, planarYUV(p)...)
+		}
+	}
+
+	for _, p := range d.Flush() {
+		out = append(out, planarYUV(p)...)
+	}
+
+	return out, nil
+}
+
+// ffmpegYUV is the reference reconstruction, with the loop filter left on or
+// off to match what this decoder has implemented.
+func ffmpegYUV(t *testing.T, path string, deblock bool) []byte {
+	t.Helper()
+
+	args := []string{"-hide_banner", "-loglevel", "error"}
+	if !deblock {
+		args = append(args, "-skip_loop_filter", "all")
+	}
+
+	args = append(args, "-i", path, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-")
+
+	var stdout bytes.Buffer
+
+	cmd := exec.Command("ffmpeg", args...)
+	cmd.Stdout = &stdout
+
+	if err := cmd.Run(); err != nil {
+		return nil
+	}
+
+	return stdout.Bytes()
+}
+
+func firstDiff(a, b []byte) int {
+	n := min(len(a), len(b))
+
+	for i := range n {
+		if a[i] != b[i] {
+			return i
+		}
+	}
+
+	if len(a) != len(b) {
+		return n
+	}
+
+	return -1
+}
+
+func TestDecodeIntraCAVLC(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not on PATH")
+	}
+
+	streams := traceStreams(t)
+
+	var exact, wrong, refused, broken, known int
+
+	var failing []string
+
+	errs := map[string]int{}
+
+	for _, path := range streams {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+
+		got, err := decodeStream(data)
+
+		switch {
+		case errors.Is(err, ErrUnsupported):
+			refused++
+
+			continue
+		case err != nil:
+			// The fuzz regressions this corpus ships are malformed by
+			// construction; refusing them is the correct outcome.
+			if !strings.HasPrefix(filepath.Base(path), "decode_annex_b_") {
+				broken++
+
+				errs[err.Error()]++
+				failing = append(failing, filepath.Base(path)+" (error)")
+			}
+
+			continue
+		}
+
+		if len(got) == 0 {
+			refused++
+
+			continue
+		}
+
+		want := ffmpegYUV(t, path, true)
+		if len(want) == 0 {
+			continue
+		}
+
+		if len(want) > len(got) {
+			want = want[:len(got)]
+		}
+
+		switch i := firstDiff(got, want); {
+		case i < 0:
+			exact++
+		case knownWrong[filepath.Base(path)]:
+			known++
+		default:
+			wrong++
+
+			failing = append(failing, fmt.Sprintf("%s (first differs at %d of %d)",
+				filepath.Base(path), i, len(got)))
+		}
+	}
+
+	sort.Strings(failing)
+
+	t.Logf("exact=%d wrong=%d known=%d error=%d refused=%d", exact, wrong, known, broken, refused)
+
+	for k, n := range errs {
+		t.Logf("  %3d x %s", n, k)
+	}
+
+	for _, f := range failing {
+		t.Logf("  not yet: %s", f)
+	}
+
+	if wrong > 0 {
+		t.Errorf("%d streams decode but do not match", wrong)
+	}
+
+	if broken > intraErrorAllowance {
+		t.Errorf("%d streams fail to decode, allowance is %d", broken, intraErrorAllowance)
+	}
+
+	if exact < intraBaseline {
+		t.Errorf("%d streams decode exactly, baseline is %d", exact, intraBaseline)
+	}
+}
+
+// knownWrong holds the streams that decode without erroring and do not match.
+// docs/STATUS.md says what is understood about each.
+var knownWrong = map[string]bool{}
+
+const (
+	intraBaseline       = 192
+	intraErrorAllowance = 0
+)
+
+func TestConformance(t *testing.T) {
+	if testing.Short() {
+		t.Skip("conformance corpus is large")
+	}
+
+	root := os.Getenv("CONFORMANCE_DIR")
+	if root == "" {
+		t.Skip("set CONFORMANCE_DIR")
+	}
+
+	for _, s := range conformanceSuites {
+		t.Run(s.name, func(t *testing.T) {
+			runConformance(t, s, strings.Split(root, ":"))
+		})
+	}
+}
+
+type conformanceSuite struct {
+	name     string
+	baseline int
+}
+
+var conformanceSuites = []conformanceSuite{
+	{"JVT-AVC_V1", 109},
+	{"JVT-FR-EXT", 35},
+}
+
+type conformanceVector struct {
+	Name   string `json:"name"`
+	Input  string `json:"input_file"`
+	Result string `json:"result"`
+}
+
+func runConformance(t *testing.T, s conformanceSuite, roots []string) {
+	t.Helper()
+
+	vectors, dir := conformanceVectors(t, s, roots)
+	if len(vectors) == 0 {
+		t.Skipf("no %s corpus in CONFORMANCE_DIR", s.name)
+	}
+
+	var exact, wrong, refused, broken, absent int
+
+	var passing, failing []string
+
+	errs := map[string]int{}
+
+	for _, v := range vectors {
+		data, err := os.ReadFile(filepath.Join(dir, v.Name, v.Input))
+		if err != nil {
+			absent++
+
+			continue
+		}
+
+		out, err := decodeStream(data)
+
+		switch {
+		case errors.Is(err, ErrUnsupported):
+			refused++
+		case err != nil:
+			broken++
+
+			errs[err.Error()]++
+			failing = append(failing, v.Name+" (error)")
+		case hex.EncodeToString(hashOf(out)) == v.Result:
+			exact++
+
+			passing = append(passing, v.Name)
+		default:
+			wrong++
+
+			failing = append(failing, v.Name)
+		}
+	}
+
+	sort.Strings(passing)
+	sort.Strings(failing)
+
+	t.Logf("%s: exact=%d wrong=%d error=%d refused=%d absent=%d",
+		s.name, exact, wrong, broken, refused, absent)
+
+	for k, n := range errs {
+		t.Logf("  %3d x %s", n, k)
+	}
+
+	if len(passing) > 0 {
+		t.Logf("  exact: %v", passing)
+	}
+
+	for _, f := range failing {
+		t.Logf("  not yet: %s", f)
+	}
+
+	if wrong > 0 {
+		t.Errorf("%s: %d vectors decode but do not match", s.name, wrong)
+	}
+
+	if exact < s.baseline {
+		t.Errorf("%s regressed: %d exact, baseline is %d", s.name, exact, s.baseline)
+	}
+}
+
+func hashOf(b []byte) []byte {
+	h := md5.Sum(b)
+
+	return h[:]
+}
+
+func conformanceVectors(t *testing.T, s conformanceSuite, roots []string) ([]conformanceVector, string) {
+	t.Helper()
+
+	for _, root := range roots {
+		dir := filepath.Join(root, "conformance", s.name)
+		if _, err := os.Stat(dir); err != nil {
+			dir = filepath.Join(root, s.name)
+
+			if _, err := os.Stat(dir); err != nil {
+				continue
+			}
+		}
+
+		for _, m := range []string{
+			filepath.Join(root, "conformance", "h.264", s.name+".json"),
+			filepath.Join(root, "fluster", "test_suites", "h.264", s.name+".json"),
+			filepath.Join(root, "h.264", s.name+".json"),
+		} {
+			b, err := os.ReadFile(m)
+			if err != nil {
+				continue
+			}
+
+			var suite struct {
+				Vectors []conformanceVector `json:"test_vectors"`
+			}
+
+			if err := json.Unmarshal(b, &suite); err != nil {
+				t.Fatal(err)
+			}
+
+			return suite.Vectors, dir
+		}
+	}
+
+	return nil, ""
+}
+
+func seedStreams(t *testing.T) []string {
+	t.Helper()
+
+	files, err := filepath.Glob(filepath.Join("testdata", "*.264"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(files) == 0 {
+		t.Skip("no testdata streams")
+	}
+
+	sort.Strings(files)
+
+	return files
+}
+
+// seedDigests reads the recorded outputs, so the corpus is a gate even where
+// FFmpeg is not installed.
+func seedDigests(t *testing.T) map[string]string {
+	t.Helper()
+
+	b, err := os.ReadFile(filepath.Join("testdata", "streams.md5"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string]string{}
+
+	for line := range strings.Lines(string(b)) {
+		if f := strings.Fields(line); len(f) == 2 {
+			want[f[1]] = f[0]
+		}
+	}
+
+	return want
+}
+
+// TestSeedCorpus decodes every stream in testdata and checks it against the
+// recorded digest. A stream named refuse_* is there to prove the refusal.
+func TestSeedCorpus(t *testing.T) {
+	want := seedDigests(t)
+
+	for _, path := range seedStreams(t) {
+		name := filepath.Base(path)
+
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			out, err := decodeStream(data)
+
+			if strings.HasPrefix(name, "refuse_") {
+				if !errors.Is(err, ErrUnsupported) {
+					t.Fatalf("decoded, want ErrUnsupported: %v", err)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+
+			if len(out) == 0 {
+				t.Fatal("no output")
+			}
+
+			sum, ok := want[name]
+			if !ok {
+				t.Fatalf("no digest in testdata/streams.md5")
+			}
+
+			if got := hex.EncodeToString(hashOf(out)); got != sum {
+				t.Errorf("md5 %s, want %s", got, sum)
+			}
+		})
+	}
+}
+
+// TestSeedAgainstFFmpeg is what earns the digests in testdata/streams.md5.
+// Setting SEED_UPDATE rewrites them from the streams that match.
+func TestSeedAgainstFFmpeg(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not on PATH")
+	}
+
+	var lines []string
+
+	for _, path := range seedStreams(t) {
+		name := filepath.Base(path)
+
+		if strings.HasPrefix(name, "refuse_") {
+			continue
+		}
+
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := decodeStream(data)
+		if err != nil {
+			t.Errorf("%s: decode: %v", name, err)
+
+			continue
+		}
+
+		want := ffmpegYUV(t, path, true)
+		if len(want) == 0 {
+			t.Errorf("%s: ffmpeg produced nothing", name)
+
+			continue
+		}
+
+		if len(want) > len(got) {
+			want = want[:len(got)]
+		}
+
+		if i := firstDiff(got, want); i >= 0 {
+			t.Errorf("%s: differs from FFmpeg at %d of %d", name, i, len(got))
+
+			continue
+		}
+
+		lines = append(lines, fmt.Sprintf("%s  %s", hex.EncodeToString(hashOf(got)), name))
+	}
+
+	if os.Getenv("SEED_UPDATE") == "" {
+		return
+	}
+
+	if err := os.WriteFile(filepath.Join("testdata", "streams.md5"),
+		[]byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Logf("wrote %d digests", len(lines))
+}

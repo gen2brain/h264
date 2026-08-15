@@ -1,0 +1,143 @@
+package avc
+
+// mvInfo is the motion of one 4x4 block in both directions.
+type mvInfo struct {
+	mv     [2][2]int16
+	refIdx [2]int8
+	ref    [2]int32
+}
+
+func median(a, b, c int16) int16 {
+	return a + b + c - min(a, min(b, c)) - max(a, max(b, c))
+}
+
+func (d *Decoder) mvAt(addr int32, blk uint8) mvInfo {
+	return d.mvs[int(addr)*16+int(blk)]
+}
+
+func noRef() mvInfo {
+	return mvInfo{refIdx: [2]int8{-1, -1}}
+}
+
+// mvNeighbor is 8.4.1.3.2 for one neighbouring location.
+func (d *Decoder) mvNeighbor(n neighbors, addr int32, xN, yN, curBlk int) (mvInfo, bool) {
+	a, blk := d.lumaBlockNeighbor(&n, xN, yN)
+	if a == mbUnavailable {
+		return noRef(), false
+	}
+
+	if a == curMb {
+		if int(blk) >= curBlk {
+			return noRef(), false
+		}
+
+		a = addr
+	}
+
+	if d.mbs[a].intra {
+		return noRef(), true
+	}
+
+	m := d.mvAt(a, blk)
+
+	if d.mbaff && d.mbs[a].field != n.field {
+		for l := range 2 {
+			if m.refIdx[l] < 0 {
+				continue
+			}
+
+			if n.field {
+				m.mv[l][1] /= 2
+				m.refIdx[l] *= 2
+			} else {
+				m.mv[l][1] *= 2
+				m.refIdx[l] /= 2
+			}
+		}
+	}
+
+	return m, true
+}
+
+// predMV is 8.4.1.3 for a partition of partW by partH at (x.
+func (d *Decoder) predMV(n neighbors, addr int32, x, y, partW, partH int, refIdx int8, curBlk, list int) [2]int16 {
+	na, okA := d.mvNeighbor(n, addr, x-1, y, curBlk)
+	nb, okB := d.mvNeighbor(n, addr, x, y-1, curBlk)
+
+	nc, okC := d.mvNeighbor(n, addr, x+partW, y-1, curBlk)
+	if !okC {
+		nc, okC = d.mvNeighbor(n, addr, x-1, y-1, curBlk)
+	}
+
+	if !okB && !okC && okA {
+		nb, nc = na, na
+	}
+
+	if partW == 16 && partH == 8 {
+		if y == 0 && nb.refIdx[list] == refIdx {
+			return nb.mv[list]
+		}
+
+		if y != 0 && na.refIdx[list] == refIdx {
+			return na.mv[list]
+		}
+	}
+
+	if partW == 8 && partH == 16 {
+		if x == 0 && na.refIdx[list] == refIdx {
+			return na.mv[list]
+		}
+
+		if x != 0 && nc.refIdx[list] == refIdx {
+			return nc.mv[list]
+		}
+	}
+
+	matches := 0
+
+	var only mvInfo
+
+	if na.refIdx[list] == refIdx {
+		matches++
+		only = na
+	}
+
+	if nb.refIdx[list] == refIdx {
+		matches++
+		only = nb
+	}
+
+	if nc.refIdx[list] == refIdx {
+		matches++
+		only = nc
+	}
+
+	if matches == 1 {
+		return only.mv[list]
+	}
+
+	return [2]int16{
+		median(na.mv[list][0], nb.mv[list][0], nc.mv[list][0]),
+		median(na.mv[list][1], nb.mv[list][1], nc.mv[list][1]),
+	}
+}
+
+// skipMV is 8.4.1.1.
+func (d *Decoder) skipMV(n neighbors, addr int32) [2]int16 {
+	na, okA := d.mvNeighbor(n, addr, -1, 0, 0)
+	nb, okB := d.mvNeighbor(n, addr, 0, -1, 0)
+
+	if !okA || !okB {
+		return [2]int16{}
+	}
+
+	if na.refIdx[0] == 0 && na.mv[0] == [2]int16{} {
+		return [2]int16{}
+	}
+
+	if nb.refIdx[0] == 0 && nb.mv[0] == [2]int16{} {
+		return [2]int16{}
+	}
+
+	return d.predMV(n, addr, 0, 0, 16, 16, 0, 0, 0)
+}

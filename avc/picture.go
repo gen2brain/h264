@@ -1,0 +1,235 @@
+package avc
+
+type pixel interface{ ~uint8 | ~uint16 }
+
+// Picture is one decoded picture. Planes hold either 8-bit or 16-bit samples
+// depending on the bit depth, with Stride in samples.
+type Picture struct {
+	Width, Height int
+
+	// CropW and CropH are the dimensions after the cropping rectangle.
+	CropX, CropY int
+	CropW, CropH int
+
+	ChromaFormat int
+
+	BitDepth  int
+	BitDepthC int
+
+	POC int
+
+	Y, Cb, Cr       []uint8
+	Y16, Cb16, Cr16 []uint16
+
+	StrideY, StrideC int
+	WidthC, HeightC  int
+
+	col  []mvInfo
+	colW int
+
+	fieldCoded bool
+
+	// fieldPairs records that some pair of this picture was coded as fields.
+	fieldPairs bool
+
+	fields [2]*Picture
+
+	pool *picPool
+	refs int32
+}
+
+// field is one field of a frame, sharing its samples through a doubled stride.
+func (p *Picture) field(bottom int) *Picture {
+	if f := p.fields[bottom]; f != nil {
+		return f
+	}
+
+	f := new(Picture)
+	*f = *p
+
+	f.pool, f.refs = nil, 0
+	f.fields = [2]*Picture{}
+
+	f.Height = p.Height / 2
+	f.HeightC = p.HeightC / 2
+	f.CropH = p.CropH / 2
+	f.CropY = p.CropY / 2
+
+	f.StrideY = p.StrideY * 2
+	f.StrideC = p.StrideC * 2
+
+	if p.Y16 != nil {
+		f.Y16 = p.Y16[bottom*p.StrideY:]
+		f.Cb16 = p.Cb16[bottom*p.StrideC:]
+		f.Cr16 = p.Cr16[bottom*p.StrideC:]
+	} else {
+		f.Y = p.Y[bottom*p.StrideY:]
+		f.Cb = p.Cb[bottom*p.StrideC:]
+		f.Cr = p.Cr[bottom*p.StrideC:]
+	}
+
+	half := len(p.col) / 2
+	f.col = p.col[bottom*half:][:half]
+
+	p.fields[bottom] = f
+
+	return f
+}
+
+// Release hands the picture's memory back to the decoder that produced it, to
+// be reused by a later picture. It is optional: one that is never released is
+// collected as any other value would be. Reading the planes afterwards is a
+// mistake; releasing twice is not, and does nothing.
+func (p *Picture) Release() {
+	p.release()
+}
+
+func (p *Picture) acquire() {
+	if p != nil {
+		p.refs++
+	}
+}
+
+func (p *Picture) release() {
+	if p == nil || p.refs == 0 {
+		return
+	}
+
+	p.refs--
+	if p.refs > 0 {
+		return
+	}
+
+	b := picBufs{
+		y: p.Y, cb: p.Cb, cr: p.Cr,
+		y16: p.Y16, cb16: p.Cb16, cr16: p.Cr16,
+		col: p.col,
+	}
+
+	pool := p.pool
+	p.pool = nil
+
+	p.Y, p.Cb, p.Cr = nil, nil, nil
+	p.Y16, p.Cb16, p.Cr16 = nil, nil, nil
+	p.col = nil
+	p.fields = [2]*Picture{}
+
+	pool.put(p.geom(), b)
+}
+
+type picGeom struct {
+	strideY, height  int
+	strideC, heightC int
+	blocks           int
+	wide             bool
+}
+
+func (p *Picture) geom() picGeom {
+	return picGeom{
+		strideY: p.StrideY, height: p.Height,
+		strideC: p.StrideC, heightC: p.HeightC,
+		blocks: p.Width / 16 * (p.Height / 16) * 16,
+		wide:   p.Y16 != nil,
+	}
+}
+
+type picBufs struct {
+	y, cb, cr       []uint8
+	y16, cb16, cr16 []uint16
+	col             []mvInfo
+}
+
+type picPool struct {
+	geom picGeom
+	free []picBufs
+}
+
+func (p *picPool) put(g picGeom, b picBufs) {
+	if p == nil || g != p.geom || len(p.free) >= 32 {
+		return
+	}
+
+	p.free = append(p.free, b)
+}
+
+func (p *picPool) get(g picGeom) picBufs {
+	if p.geom != g {
+		p.geom = g
+		p.free = p.free[:0]
+	}
+
+	if n := len(p.free); n > 0 {
+		b := p.free[n-1]
+		p.free = p.free[:n-1]
+
+		clear(b.y)
+		clear(b.cb)
+		clear(b.cr)
+		clear(b.y16)
+		clear(b.cb16)
+		clear(b.cr16)
+		clear(b.col)
+
+		return b
+	}
+
+	if g.wide {
+		return picBufs{
+			y16:  make([]uint16, g.strideY*g.height),
+			cb16: make([]uint16, g.strideC*g.heightC),
+			cr16: make([]uint16, g.strideC*g.heightC),
+			col:  make([]mvInfo, g.blocks),
+		}
+	}
+
+	return picBufs{
+		y:   make([]uint8, g.strideY*g.height),
+		cb:  make([]uint8, g.strideC*g.heightC),
+		cr:  make([]uint8, g.strideC*g.heightC),
+		col: make([]mvInfo, g.blocks),
+	}
+}
+
+func (d *Decoder) newPicture(s *SPS) *Picture {
+	w := int(s.PicWidthInMbs()) * 16
+	h := int(s.FrameHeightInMbs()) * 16
+
+	wc, hc := 0, 0
+	if s.ChromaArrayType() != 0 {
+		wc = w / int(s.SubWidthC())
+		hc = h / int(s.SubHeightC())
+	}
+
+	p := &Picture{
+		Width: w, Height: h,
+		CropW: s.Width(), CropH: s.Height(),
+		ChromaFormat: int(s.ChromaArrayType()),
+		BitDepth:     int(s.BitDepthY()),
+		BitDepthC:    int(s.BitDepthC()),
+		StrideY:      w,
+		StrideC:      wc,
+		WidthC:       wc,
+		HeightC:      hc,
+		pool:         &d.pool,
+		refs:         1,
+	}
+
+	if s.FrameCropping {
+		p.CropX = int(s.SubWidthC() * s.CropLeft)
+
+		unit := int(s.SubHeightC())
+		if !s.FrameMbsOnly {
+			unit *= 2
+		}
+
+		p.CropY = unit * int(s.CropTop)
+	}
+
+	b := d.pool.get(p.geom())
+
+	p.Y, p.Cb, p.Cr = b.y, b.cb, b.cr
+	p.Y16, p.Cb16, p.Cr16 = b.y16, b.cb16, b.cr16
+	p.col, p.colW = b.col, w/16
+
+	return p
+}

@@ -1,0 +1,782 @@
+/*
+Package avc decodes an H.264/AVC bitstream.
+
+[Decoder.DecodeNAL] takes one NAL unit at a time and returns the pictures that
+are ready, which is not the same as the pictures it just decoded: a stream that
+codes out of display order is held back and released by picture order count.
+[Decoder.Flush] drains what is left at the end.
+
+	var d avc.Decoder
+
+	for _, nal := range avc.SplitAnnexB(data) {
+		pics, err := d.DecodeNAL(nal)
+		if err != nil {
+			return err
+		}
+
+		for _, p := range pics {
+			p.Release()
+		}
+	}
+
+[SplitAnnexB] frames a start-code delimited stream and [SplitAVCC] the
+length-prefixed one carried inside MP4 and MKV. [ParseSPS], [ParsePPS] and
+[ParseSliceHeader] read the parameter sets and slice headers on their own, for
+a caller that wants the structure of a stream rather than its pictures.
+
+# Pictures
+
+A [Picture] holds its planes as either 8-bit or 16-bit samples, in Y/Cb/Cr or
+Y16/Cb16/Cr16, chosen by the bit depth of the sequence. Strides are in samples.
+Width and Height stay as decoded because prediction reads the whole plane;
+CropX, CropY, CropW and CropH are what a caller should display.
+
+An interlaced sequence is decoded into frames. A picture coded as two fields is
+returned once both of them have arrived, and a picture coded with macroblock
+pairs is returned whole, so a caller sees frames either way.
+
+[Picture.Release] hands the planes back to the decoder to be reused by a later
+picture. It is optional, since a picture that is never released is collected
+like any other value, but it keeps a long sequence from allocating a fresh set
+of planes per frame. Reading the planes afterwards is a mistake; releasing twice
+is not.
+
+# Errors
+
+[ErrInvalid] means the bitstream is malformed. [ErrUnsupported] means it is
+valid and declares a coding tool this decoder does not implement, which is
+refused rather than decoded into a picture that merely looks plausible. Those
+tools are 4:2:2, 4:4:4 and monochrome sampling, bit depths above 8, the lossless
+transform bypass, separate colour planes, SI and SP slices, slice groups, data
+partitioning, the multiview and scalable extensions, and direct prediction from
+a picture coded with field macroblock pairs.
+
+# Limits
+
+[Decoder.SizeLimit] bounds the luma sample count a sequence parameter set may
+allocate, so that a malformed stream cannot ask for an unbounded picture. Zero
+selects 2^25 samples.
+*/
+package avc
+
+import (
+	"errors"
+	"fmt"
+)
+
+var (
+	ErrInvalid     = errors.New("avc: invalid bitstream")
+	ErrUnsupported = errors.New("avc: unsupported feature")
+)
+
+func errInvalidf(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, a...))
+}
+
+func errUnsupportedf(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", ErrUnsupported, fmt.Sprintf(format, a...))
+}
+
+const (
+	mbTypeI4x4 = iota
+	mbTypeI8x8
+	mbTypeI16x16
+	mbTypePCM
+	mbTypeP16x16
+	mbTypeP16x8
+	mbTypeP8x16
+	mbTypeP8x8
+	mbTypePSkip
+	mbTypeB16x16
+	mbTypeB16x8
+	mbTypeB8x16
+	mbTypeB8x8
+	mbTypeBSkip
+	mbTypeBDirect
+)
+
+type mbInfo struct {
+	sliceID uint16
+
+	typ   uint8
+	intra bool
+
+	qpY int8
+
+	cbpLuma   uint8
+	cbpChroma uint8
+
+	i16Mode    uint8
+	chromaMode uint8
+
+	trans8x8 bool
+	p8x8ref0 bool
+	skipped  bool
+	field    bool
+
+	cbfDC uint8
+
+	subTypes [4]uint8
+	bModes   [2]int
+
+	i4Modes [16]int8
+	nz      [48]uint8
+}
+
+// coded is the coefficient test of 8.7.2.1, at 8x8 granularity when in use.
+func (m *mbInfo) coded(blk uint8) bool {
+	if !m.trans8x8 {
+		return m.nz[blk] != 0
+	}
+
+	b := blk / 4 * 4
+
+	return m.nz[b]|m.nz[b+1]|m.nz[b+2]|m.nz[b+3] != 0
+}
+
+func (m *mbInfo) isInterB() bool {
+	return m.typ >= mbTypeB16x16
+}
+
+// noSmallParts is noSubMbPartSizeLessThan8x8Flag of 7.3.5.
+func (d *Decoder) noSmallParts(m *mbInfo) bool {
+	if m.isInterB() {
+		return d.noSmallPartsB(m)
+	}
+
+	if m.typ != mbTypeP8x8 {
+		return true
+	}
+
+	for _, t := range m.subTypes {
+		if t != 0 {
+			return false
+		}
+	}
+
+	return true
+}
+
+const defaultSizeLimit = 1 << 25
+
+// Decoder decodes a stream one NAL unit at a time.
+type Decoder struct {
+	// SizeLimit bounds the luma sample count a sequence parameter set may
+	// allocate. Zero selects 2^25.
+	SizeLimit int
+
+	noDeblock bool
+
+	sps map[uint32]*SPS
+	pps map[uint32]*PPS
+
+	activeSPS *SPS
+	activePPS *PPS
+
+	scale levelScale
+
+	mbWidth, mbHeight int32
+	frameMbHeight     int32
+
+	mbaff    bool
+	curField bool
+	mbParity int
+	lay      mbLayout
+	mbs      []mbInfo
+	mvs      []mvInfo
+	mvd      []int16
+
+	prevQpDelta bool
+
+	scan4x4 *[16]uint8
+	scan8x8 *[64]uint8
+	mbField int
+	mvLimit int32
+
+	cur     *Picture
+	curPOC  int32
+	curRef  bool
+	sliceID uint16
+	slices  []sliceParams
+
+	curFrame    *Picture
+	fieldPic    bool
+	bottom      int
+	secondField bool
+
+	pocTop int32
+	pocBot int32
+
+	pending       *Picture
+	pendingParity int
+	pendingNum    int32
+
+	buf   dpb
+	list  []refPic
+	list1 []refPic
+
+	constrainedIntra bool
+
+	col             colocated
+	colShort        bool
+	direct8x8       bool
+	directSpatialMV bool
+
+	weighted    bool
+	bipredIDC   uint8
+	weightL0    []predWeight
+	weightL1    []predWeight
+	lumaDenom   uint32
+	chromaDenom uint32
+
+	reorder []*Picture
+
+	pool picPool
+
+	out []*Picture
+
+	curHeader SliceHeader
+
+	cb getBits
+	ca cabac
+}
+
+// DecodeNAL feeds one NAL unit and returns the pictures it completes.
+func (d *Decoder) DecodeNAL(nal NALUnit) ([]*Picture, error) {
+	if d.sps == nil {
+		d.sps = map[uint32]*SPS{}
+		d.pps = map[uint32]*PPS{}
+	}
+
+	d.out = d.out[:0]
+
+	switch nal.Type {
+	case NALSPS:
+		s, err := ParseSPS(nal.RBSP)
+		if err != nil {
+			return nil, err
+		}
+
+		d.sps[s.ID] = s
+
+		return nil, nil
+	case NALPPS:
+		p, err := ParsePPS(nal.RBSP, d.sps[peekPPSSeqID(nal.RBSP)])
+		if err != nil {
+			return nil, err
+		}
+
+		d.pps[p.ID] = p
+
+		return nil, nil
+	case NALSlice, NALSliceIDR:
+		if err := d.decodeSlice(nal); err != nil {
+			return d.out, err
+		}
+
+		return d.out, nil
+	case NALSliceDataA, NALSliceDataB, NALSliceDataC:
+		return nil, errUnsupportedf("data partitioning")
+	default:
+		return nil, nil
+	}
+}
+
+// Flush returns the pictures the decoder is still holding.
+func (d *Decoder) Flush() []*Picture {
+	d.out = d.out[:0]
+	d.finishPicture()
+	d.dropPending()
+	d.drain()
+
+	return d.out
+}
+
+func peekPPSSeqID(rbsp []byte) uint32 {
+	var c getBits
+
+	c.init(rbsp)
+	c.ue()
+
+	return c.ue()
+}
+
+func peekSlicePicID(rbsp []byte) uint32 {
+	var c getBits
+
+	c.init(rbsp)
+	c.ue()
+	c.ue()
+
+	return c.ue()
+}
+
+func (d *Decoder) activate(s *SPS, p *PPS) error {
+	if d.activeSPS == s && d.activePPS == p {
+		return nil
+	}
+
+	if err := d.refuse(s, p); err != nil {
+		return err
+	}
+
+	limit := d.SizeLimit
+	if limit <= 0 {
+		limit = defaultSizeLimit
+	}
+
+	w, h := int(s.PicWidthInMbs()), int(s.FrameHeightInMbs())
+	if w*h*256 > limit {
+		return errInvalidf("picture of %d samples exceeds the size limit", w*h*256)
+	}
+
+	d.activeSPS, d.activePPS = s, p
+	d.mbWidth = int32(w)
+	d.frameMbHeight = int32(h)
+
+	if n := w * h; cap(d.mbs) < n {
+		d.mbs = make([]mbInfo, n)
+		d.mvd = make([]int16, n*64)
+	} else {
+		d.mbs = d.mbs[:n]
+		d.mvd = d.mvd[:n*64]
+	}
+
+	d.buf.maxRefFrames = max(int(s.MaxNumRefFrames), 1)
+
+	d.scale.build(&p.Scaling)
+	d.constrainedIntra = p.ConstrainedIntraPred
+
+	return nil
+}
+
+func (d *Decoder) refuse(s *SPS, p *PPS) error {
+	switch {
+	case s.ChromaArrayType() != 1:
+		return errUnsupportedf("chroma_format_idc %d", s.ChromaFormatIDC)
+	case s.BitDepthLumaMinus8 != 0 || s.BitDepthChromaMinus8 != 0:
+		return errUnsupportedf("bit depth %d/%d", s.BitDepthY(), s.BitDepthC())
+	case s.SeparateColourPlane:
+		return errUnsupportedf("separate_colour_plane_flag")
+	case s.QpprimeYZeroTransformBypass:
+		return errUnsupportedf("qpprime_y_zero_transform_bypass_flag")
+	case p.NumSliceGroupsMinus1 > 0:
+		return errUnsupportedf("slice groups")
+	}
+
+	return nil
+}
+
+func (d *Decoder) decodeSlice(nal NALUnit) error {
+	pps := d.pps[peekSlicePicID(nal.RBSP)]
+	if pps == nil {
+		return errInvalidf("slice names an unknown picture parameter set")
+	}
+
+	sps := d.sps[pps.SPSID]
+	if sps == nil {
+		return errInvalidf("picture parameter set names an unknown sequence parameter set")
+	}
+
+	h, err := ParseSliceHeader(nal.RBSP, nal, sps, pps)
+	if err != nil {
+		return err
+	}
+
+	switch h.SliceType {
+	case SliceI, SliceP, SliceB:
+	default:
+		return errUnsupportedf("%s slices", sliceTypeName(h.SliceType))
+	}
+
+	if err := d.refuse(sps, pps); err != nil {
+		return err
+	}
+
+	idr := nal.Type == NALSliceIDR
+
+	if h.FirstMbInSlice == 0 {
+		d.finishPicture()
+
+		if idr {
+			d.dropPending()
+			d.drain()
+			d.buf.reset()
+		}
+
+		if err := d.activate(sps, pps); err != nil {
+			return err
+		}
+
+		if !idr && sps.GapsInFrameNumAllowed {
+			d.buf.fillFrameNumGap(int32(h.FrameNum), int32(sps.MaxFrameNum()))
+		}
+
+		d.startPicture(sps, h, idr, nal.RefIDC)
+	}
+
+	if d.cur == nil {
+		return errInvalidf("slice before the first picture")
+	}
+
+	if h.SliceType != SliceI {
+		maxPicNum := int32(sps.MaxFrameNum())
+		currPicNum := int32(h.FrameNum)
+
+		if d.fieldPic {
+			maxPicNum *= 2
+			currPicNum = 2*currPicNum + 1
+		}
+
+		d.buf.updatePicNums(int32(h.FrameNum), int32(sps.MaxFrameNum()), d.fieldPic, d.bottom)
+
+		var err error
+
+		if h.SliceType == SliceB {
+			d.list, d.list1 = d.buf.buildListB(d.list, d.list1, d.curPOC, d.fieldPic, d.bottom)
+		} else {
+			d.list = d.buf.buildListP(d.list, d.fieldPic, d.bottom)
+			d.list1 = d.list1[:0]
+		}
+
+		d.list, err = d.buf.modifyList(d.list, h.RefPicListModL0,
+			int(h.NumRefIdxL0ActiveMinus1)+1, currPicNum, maxPicNum, d.fieldPic, d.bottom)
+		if err != nil {
+			return err
+		}
+
+		if h.SliceType == SliceB {
+			d.list1, err = d.buf.modifyList(d.list1, h.RefPicListModL1,
+				int(h.NumRefIdxL1ActiveMinus1)+1, currPicNum, maxPicNum, d.fieldPic, d.bottom)
+			if err != nil {
+				return err
+			}
+
+			if len(d.list1) == 0 || d.list1[0].pic == nil {
+				return errInvalidf("B slice with no backward reference")
+			}
+
+			d.setColocated(d.list1[0])
+
+			if d.col.pic != nil && d.col.pic.fieldPairs {
+				return errUnsupportedf("direct prediction from field macroblock pairs")
+			}
+			d.direct8x8 = sps.Direct8x8Inference
+			d.directSpatialMV = h.DirectSpatialMvPred
+			d.bipredIDC = pps.WeightedBipredIDC
+			d.weighted = pps.WeightedBipredIDC == 1
+		} else {
+			d.bipredIDC = 0
+			d.weighted = pps.WeightedPred
+		}
+
+		if len(d.list) == 0 {
+			return errInvalidf("inter slice with no reference pictures")
+		}
+
+		d.weightL0 = h.WeightL0
+		d.weightL1 = h.WeightL1
+		d.lumaDenom = h.LumaLog2WeightDenom
+		d.chromaDenom = h.ChromaLog2WeightDenom
+	}
+
+	d.sliceID = uint16(len(d.slices))
+	d.slices = append(d.slices, sliceParams{
+		disableIDC:  h.DisableDeblockingFilterIDC,
+		alphaOffset: h.SliceAlphaC0OffsetDiv2 * 2,
+		betaOffset:  h.SliceBetaOffsetDiv2 * 2,
+		chromaOff:   [2]int32{pps.ChromaQpIndexOffset, pps.SecondChromaQpIndexOffset},
+	})
+
+	if pps.EntropyCodingMode {
+		return d.decodeSliceDataCABAC(nal, h)
+	}
+
+	return d.decodeSliceDataCAVLC(nal, h)
+}
+
+func sliceTypeName(t SliceType) string {
+	switch t {
+	case SliceP:
+		return "P"
+	case SliceB:
+		return "B"
+	case SliceSP:
+		return "SP"
+	case SliceSI:
+		return "SI"
+	}
+
+	return "I"
+}
+
+// useFieldMB switches the scans of 8.5.6.
+func (d *Decoder) useFieldMB(field bool) {
+	d.curField = field
+
+	if field && d.mbaff && d.curFrame != nil {
+		d.curFrame.fieldPairs = true
+	}
+
+	if d.fieldPic || field {
+		d.scan4x4, d.scan8x8, d.mbField, d.mvLimit = &zigzag4x4Field, &zigzag8x8Field, 1, 2
+
+		return
+	}
+
+	d.scan4x4, d.scan8x8, d.mbField, d.mvLimit = &zigzag4x4, &zigzag8x8, 0, 4
+}
+
+func (d *Decoder) startPicture(s *SPS, h *SliceHeader, idr bool, refIDC uint8) {
+	d.fieldPic = h.FieldPic
+
+	d.bottom = parTop
+	if h.BottomField {
+		d.bottom = parBot
+	}
+
+	d.secondField = d.fieldPic && d.pending != nil && !idr &&
+		d.pendingParity != d.bottom && d.pendingNum == int32(h.FrameNum)
+
+	switch {
+	case d.secondField:
+		d.curFrame = d.pending
+		d.pending = nil
+	default:
+		d.dropPending()
+		d.curFrame = d.newPicture(s)
+	}
+
+	d.mbaff = h.MbaffFrame(s)
+	d.useFieldMB(false)
+
+	d.mbHeight = d.frameMbHeight
+
+	if d.fieldPic {
+		d.mbHeight /= 2
+		d.curFrame.fieldCoded = true
+		d.cur = d.curFrame.field(d.bottom)
+	} else {
+		d.cur = d.curFrame
+	}
+
+	d.mvs = d.cur.col
+	d.sliceID = 0
+	d.slices = d.slices[:0]
+
+	clear(d.mbs)
+	clear(d.mvd)
+
+	top, bot := d.buf.poc(s, h, idr, refIDC)
+	d.pocTop, d.pocBot = top, bot
+
+	switch {
+	case !d.fieldPic:
+		d.curPOC = min(top, bot)
+	case d.bottom == parBot:
+		d.curPOC = bot
+	default:
+		d.curPOC = top
+	}
+
+	d.cur.POC = int(d.curPOC)
+
+	if d.secondField {
+		d.curFrame.POC = min(d.curFrame.POC, int(d.curPOC))
+	} else {
+		d.curFrame.POC = int(d.curPOC)
+	}
+
+	d.curRef = refIDC != 0
+	d.curHeader = *h
+}
+
+func (d *Decoder) dropPending() {
+	if d.pending == nil {
+		return
+	}
+
+	d.reorder = append(d.reorder, d.pending)
+	d.pending = nil
+
+	for len(d.reorder) > d.maxReorder() {
+		d.bump()
+	}
+}
+
+func (d *Decoder) finishPicture() {
+	if d.cur == nil {
+		return
+	}
+
+	if len(d.slices) > 0 && !d.noDeblock {
+		d.deblockPicture(d.slices)
+	}
+
+	pic := d.cur
+	d.cur = nil
+
+	h := &d.curHeader
+	s := d.activeSPS
+
+	mmco5 := false
+
+	if h.AdaptiveRefPicMarking {
+		for _, m := range h.MMCO {
+			if m.op == 5 {
+				mmco5 = true
+
+				break
+			}
+		}
+	}
+
+	frame := d.curFrame
+	d.curFrame = nil
+
+	if mmco5 {
+		pic.POC = 0
+		frame.POC = 0
+		d.curPOC = 0
+		d.pocTop, d.pocBot = 0, 0
+	}
+
+	fieldPic, bottom := d.fieldPic, d.bottom
+
+	frameNum := int32(h.FrameNum)
+	if mmco5 {
+		frameNum = 0
+	}
+
+	currPicNum := frameNum
+	if fieldPic {
+		currPicNum = 2*frameNum + 1
+	}
+
+	d.buf.updatePicNums(frameNum, int32(s.MaxFrameNum()), fieldPic, bottom)
+
+	if d.curRef {
+		d.markCurrent(h, frame, frameNum, currPicNum, fieldPic, bottom)
+		d.buf.prevRefFrameNum = frameNum
+	}
+
+	if mmco5 {
+		d.buf.prevPocMsb, d.buf.prevPocLsb = 0, 0
+		d.buf.prevFrameNumOffset, d.buf.prevFrameNum = 0, 0
+		d.buf.prevRefFrameNum = 0
+
+		d.drain()
+	}
+
+	if fieldPic && !d.secondField {
+		d.pending = frame
+		d.pendingParity = bottom
+		d.pendingNum = frameNum
+
+		return
+	}
+
+	d.reorder = append(d.reorder, frame)
+
+	for len(d.reorder) > d.maxReorder() {
+		d.bump()
+	}
+}
+
+// markCurrent is 8.2.5.1.
+func (d *Decoder) markCurrent(h *SliceHeader, frame *Picture,
+	frameNum, currPicNum int32, fieldPic bool, bottom int,
+) {
+	var (
+		cur   *dpbEntry
+		local dpbEntry
+		held  bool
+	)
+
+	if d.secondField {
+		cur = d.buf.find(frame)
+	}
+
+	if cur == nil {
+		d.buf.nextID++
+
+		local = dpbEntry{
+			pic:          frame,
+			id:           d.buf.nextID,
+			frameNum:     frameNum,
+			frameNumWrap: frameNum,
+			paired:       !fieldPic || d.secondField,
+		}
+		cur = &local
+	} else {
+		held = true
+		cur.paired = true
+	}
+
+	switch {
+	case h.AdaptiveRefPicMarking:
+		d.buf.markMMCO(h.MMCO, currPicNum, fieldPic, bottom, cur, bottom)
+	case held && cur.field[1-bottom].status == refShortTerm:
+	default:
+		d.buf.slidingWindow()
+	}
+
+	if cur.field[bottom].status != refLongTerm {
+		status := refShortTerm
+
+		if h.LongTermReference {
+			status = refLongTerm
+			cur.longIdx = 0
+		}
+
+		cur.mark(status, fieldPic, bottom)
+	}
+
+	if fieldPic {
+		cur.field[bottom].poc = d.curPOC
+	} else {
+		cur.field[parTop].poc = d.pocTop
+		cur.field[parBot].poc = d.pocBot
+	}
+
+	if !held {
+		if !cur.marked() {
+			return
+		}
+
+		frame.acquire()
+		d.buf.entries = append(d.buf.entries, *cur)
+	}
+
+	d.buf.sweep()
+}
+
+func (d *Decoder) maxReorder() int {
+	if s := d.activeSPS; s != nil && s.VUIPresent && s.VUI.bitstreamRestriction {
+		return int(s.VUI.maxNumReorderFrames)
+	}
+
+	return 16
+}
+
+func (d *Decoder) bump() {
+	if len(d.reorder) == 0 {
+		return
+	}
+
+	k := 0
+	for i := range d.reorder {
+		if d.reorder[i].POC < d.reorder[k].POC {
+			k = i
+		}
+	}
+
+	d.out = append(d.out, d.reorder[k])
+	d.reorder = append(d.reorder[:k], d.reorder[k+1:]...)
+}
+
+func (d *Decoder) drain() {
+	for len(d.reorder) > 0 {
+		d.bump()
+	}
+}

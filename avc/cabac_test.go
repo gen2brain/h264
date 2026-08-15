@@ -1,0 +1,315 @@
+package avc
+
+import (
+	"math/rand/v2"
+	"testing"
+)
+
+type cabacEncoder struct {
+	pStateIdx [1024]int32
+	valMPS    [1024]int32
+
+	codILow         uint32
+	codIRange       uint32
+	firstBitFlag    bool
+	bitsOutstanding int
+
+	buf  []byte
+	nbit int
+}
+
+func (e *cabacEncoder) initContexts(initType int, sliceQPY int32) {
+	qp := sliceQPY
+	if qp < 0 {
+		qp = 0
+	}
+
+	if qp > 51 {
+		qp = 51
+	}
+
+	for i := range 1024 {
+		m, n := int32(cabacInit[initType][i][0]), int32(cabacInit[initType][i][1])
+
+		pre := ((m * qp) >> 4) + n
+		if pre < 1 {
+			pre = 1
+		}
+
+		if pre > 126 {
+			pre = 126
+		}
+
+		if pre <= 63 {
+			e.pStateIdx[i] = 63 - pre
+			e.valMPS[i] = 0
+		} else {
+			e.pStateIdx[i] = pre - 64
+			e.valMPS[i] = 1
+		}
+	}
+}
+
+func (e *cabacEncoder) init() {
+	e.codILow = 0
+	e.codIRange = 510
+	e.firstBitFlag = true
+	e.bitsOutstanding = 0
+}
+
+func (e *cabacEncoder) writeBit(b uint32) {
+	if e.nbit%8 == 0 {
+		e.buf = append(e.buf, 0)
+	}
+
+	if b != 0 {
+		e.buf[e.nbit/8] |= 1 << (7 - e.nbit%8)
+	}
+
+	e.nbit++
+}
+
+func (e *cabacEncoder) putBit(b uint32) {
+	if e.firstBitFlag {
+		e.firstBitFlag = false
+	} else {
+		e.writeBit(b)
+	}
+
+	for e.bitsOutstanding > 0 {
+		e.writeBit(1 - b)
+		e.bitsOutstanding--
+	}
+}
+
+func (e *cabacEncoder) renorm() {
+	for e.codIRange < 256 {
+		switch {
+		case e.codILow < 256:
+			e.putBit(0)
+		case e.codILow >= 512:
+			e.codILow -= 512
+			e.putBit(1)
+		default:
+			e.codILow -= 256
+			e.bitsOutstanding++
+		}
+
+		e.codIRange <<= 1
+		e.codILow <<= 1
+	}
+}
+
+func (e *cabacEncoder) decision(ctxIdx int, binVal uint32) {
+	q := e.codIRange >> 6 & 3
+	lps := uint32(rangeTabLPS[e.pStateIdx[ctxIdx]][q])
+
+	e.codIRange -= lps
+
+	if binVal != uint32(e.valMPS[ctxIdx]) {
+		e.codILow += e.codIRange
+		e.codIRange = lps
+
+		if e.pStateIdx[ctxIdx] == 0 {
+			e.valMPS[ctxIdx] = 1 - e.valMPS[ctxIdx]
+		}
+
+		e.pStateIdx[ctxIdx] = int32(transIdxLPS[e.pStateIdx[ctxIdx]])
+	} else {
+		e.pStateIdx[ctxIdx] = int32(transIdxMPS[e.pStateIdx[ctxIdx]])
+	}
+
+	e.renorm()
+}
+
+func (e *cabacEncoder) bypass(binVal uint32) {
+	e.codILow <<= 1
+
+	if binVal != 0 {
+		e.codILow += e.codIRange
+	}
+
+	switch {
+	case e.codILow >= 1024:
+		e.putBit(1)
+		e.codILow -= 1024
+	case e.codILow < 512:
+		e.putBit(0)
+	default:
+		e.codILow -= 512
+		e.bitsOutstanding++
+	}
+}
+
+func (e *cabacEncoder) terminate(binVal uint32) {
+	e.codIRange -= 2
+
+	if binVal != 0 {
+		e.codILow += e.codIRange
+		e.flush()
+
+		return
+	}
+
+	e.renorm()
+}
+
+func (e *cabacEncoder) flush() {
+	e.codIRange = 2
+	e.renorm()
+	e.putBit(e.codILow >> 9 & 1)
+	e.writeBit(e.codILow >> 8 & 1)
+	e.writeBit(1)
+
+	for e.nbit%8 != 0 {
+		e.writeBit(0)
+	}
+}
+
+type binOp struct {
+	kind   int
+	ctxIdx int
+	val    uint32
+}
+
+const (
+	opDecision = iota
+	opBypass
+	opTerminate
+)
+
+func TestCABACRoundTrip(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 5))
+
+	for initType := range 4 {
+		for _, qp := range []int32{0, 7, 18, 26, 33, 40, 51} {
+			for range 24 {
+				ops := make([]binOp, 1+r.IntN(400))
+
+				for i := range ops {
+					switch r.IntN(16) {
+					case 0:
+						ops[i] = binOp{kind: opBypass, val: uint32(r.IntN(2))}
+					case 1:
+						ops[i] = binOp{kind: opTerminate}
+					default:
+						ops[i] = binOp{
+							kind:   opDecision,
+							ctxIdx: r.IntN(1024),
+							val:    uint32(r.IntN(2)),
+						}
+					}
+				}
+
+				roundTrip(t, initType, qp, ops)
+			}
+		}
+	}
+}
+
+func roundTrip(t *testing.T, initType int, qp int32, ops []binOp) {
+	t.Helper()
+
+	var e cabacEncoder
+
+	e.initContexts(initType, qp)
+	e.init()
+
+	for _, op := range ops {
+		switch op.kind {
+		case opDecision:
+			e.decision(op.ctxIdx, op.val)
+		case opBypass:
+			e.bypass(op.val)
+		case opTerminate:
+			e.terminate(0)
+		}
+	}
+
+	e.terminate(1)
+
+	var c cabac
+
+	c.initContexts(initType, qp)
+	c.init(e.buf)
+
+	for i, op := range ops {
+		var got uint32
+
+		switch op.kind {
+		case opDecision:
+			got = c.decision(op.ctxIdx)
+		case opBypass:
+			got = c.bypass()
+		case opTerminate:
+			got = c.terminate()
+		}
+
+		if got != op.val {
+			t.Fatalf("initType %d qp %d: bin %d of %d decoded %d, encoded %d",
+				initType, qp, i, len(ops), got, op.val)
+		}
+	}
+
+	if c.terminate() != 1 {
+		t.Fatalf("initType %d qp %d: end of slice not signalled", initType, qp)
+	}
+
+	if c.err {
+		t.Fatalf("initType %d qp %d: decoder ran past the end", initType, qp)
+	}
+}
+
+func TestInitState(t *testing.T) {
+	var c cabac
+
+	for initType := range 4 {
+		for qp := int32(0); qp <= 51; qp++ {
+			c.initContexts(initType, qp)
+
+			for i := range 1024 {
+				m, n := int32(cabacInit[initType][i][0]), int32(cabacInit[initType][i][1])
+
+				pre := ((m * qp) >> 4) + n
+				if pre < 1 {
+					pre = 1
+				}
+
+				if pre > 126 {
+					pre = 126
+				}
+
+				var pState, valMPS int32
+
+				if pre <= 63 {
+					pState, valMPS = 63-pre, 0
+				} else {
+					pState, valMPS = pre-64, 1
+				}
+
+				want := uint8(pState)<<1 | uint8(valMPS)
+				if c.state[i] != want {
+					t.Fatalf("initType %d qp %d ctx %d: state %d, want %d (preCtxState %d)",
+						initType, qp, i, c.state[i], want, pre)
+				}
+			}
+		}
+	}
+}
+
+func TestInitStateClipsQP(t *testing.T) {
+	var lo, hi, at0, at51 cabac
+
+	lo.initContexts(0, -12)
+	at0.initContexts(0, 0)
+	hi.initContexts(0, 87)
+	at51.initContexts(0, 51)
+
+	if lo.state != at0.state {
+		t.Error("a negative slice quantiser did not clip to 0")
+	}
+
+	if hi.state != at51.state {
+		t.Error("a slice quantiser above 51 did not clip to 51")
+	}
+}
