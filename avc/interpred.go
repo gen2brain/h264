@@ -390,7 +390,7 @@ func applyWeight[P pixel](dst []P, off, stride int, src []P, w, h int,
 }
 
 // combineAvg is combine where the weights are equal and the offsets zero.
-func combineAvg[P pixel](dst []P, off, stride int, a, b []P, w, h int) {
+func combineAvg(dst []uint8, off, stride int, a, b []uint8, w, h int) {
 	for j := range h {
 		o := off + j*stride
 		row := dst[o : o+w]
@@ -399,13 +399,13 @@ func combineAvg[P pixel](dst []P, off, stride int, a, b []P, w, h int) {
 		rb := b[j*w : j*w+w]
 
 		for i := range row {
-			row[i] = P((int32(ra[i]) + int32(rb[i]) + 1) >> 1)
+			row[i] = uint8((int32(ra[i]) + int32(rb[i]) + 1) >> 1)
 		}
 	}
 }
 
 // combine is the bi-prediction of 8.4.2.3, over two packed predictions.
-func combine[P pixel](dst []P, off, stride int, a, b []P, w, h int,
+func combine(dst []uint8, off, stride int, a, b []uint8, w, h int,
 	w0, w1, o0, o1 int32, logWD uint32, maxVal int32,
 ) {
 	round := int32(1) << logWD
@@ -414,6 +414,12 @@ func combine[P pixel](dst []P, off, stride int, a, b []P, w, h int,
 	shift := logWD + 1
 
 	if w0 == 1<<logWD && w1 == w0 && offset == 0 {
+		if combineAvgAsm != nil {
+			combineAvgAsm(dst, off, stride, a, b, w, h)
+
+			return
+		}
+
 		combineAvg(dst, off, stride, a, b, w, h)
 
 		return
@@ -428,7 +434,7 @@ func combine[P pixel](dst []P, off, stride int, a, b []P, w, h int,
 
 		for i := range row {
 			v := (int32(ra[i])*w0 + int32(rb[i])*w1 + round) >> shift
-			row[i] = P(clip1(v+offset, maxVal))
+			row[i] = uint8(clip1(v+offset, maxVal))
 		}
 	}
 }

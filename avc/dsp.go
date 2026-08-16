@@ -25,6 +25,10 @@ var (
 	mcLinearAsm func(dst []uint8, dstOff, dstStride int, src []uint8, srcOff, srcStride, step, w, h, f int)
 )
 
+// combineAvgAsm is the bi-prediction of 8.4.2.3 where the weights are equal
+// and the offsets zero, over two packed predictions.
+var combineAvgAsm func(dst []uint8, off, stride int, a, b []uint8, w, h int)
+
 // deblockLumaRowAsm and deblockLumaColAsm are the bS below four filter of
 // 8.7.2.3 over one edge, between rows and between columns.
 var (

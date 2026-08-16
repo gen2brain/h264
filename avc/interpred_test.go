@@ -401,3 +401,49 @@ func TestMcChromaAsm(t *testing.T) {
 		}
 	}
 }
+
+func TestCombineAvgAsm(t *testing.T) {
+	if combineAvgAsm == nil {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(19, 20))
+
+	const stride = 40
+
+	a := make([]uint8, 16*16)
+	b := make([]uint8, 16*16)
+
+	sizes := [][2]int{
+		{16, 16}, {16, 8}, {8, 16}, {8, 8}, {8, 4}, {4, 8}, {4, 4}, {4, 2}, {2, 4}, {2, 2},
+	}
+
+	for kind := range 5 {
+		tapSource(a, kind, rng)
+		tapSource(b, 4-kind, rng)
+
+		for _, s := range sizes {
+			w, h := s[0], s[1]
+
+			for _, off := range []int{0, 1, stride + 3} {
+				want := make([]uint8, stride*48)
+				got := make([]uint8, stride*48)
+
+				for i := range want {
+					want[i] = 0xa5
+					got[i] = 0xa5
+				}
+
+				combineAvg(want, off, stride, a, b, w, h)
+				combineAvgAsm(got, off, stride, a, b, w, h)
+
+				for i := range want {
+					if want[i] != got[i] {
+						t.Fatalf("kind %d %dx%d off %d: byte %d is %d, want %d",
+							kind, w, h, off, i, got[i], want[i])
+					}
+				}
+			}
+		}
+	}
+}

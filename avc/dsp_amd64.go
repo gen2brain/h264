@@ -45,6 +45,9 @@ func mcChroma8AVX2(dst *uint8, dstStride int, src *uint8, srcStride, w, h, fx, f
 //go:noescape
 func mcLinear8AVX2(dst *uint8, dstStride int, src *uint8, srcStride, step, w, h, f int)
 
+//go:noescape
+func combineAvg8AVX2(dst *uint8, dstStride int, a, b *uint8, w, h int)
+
 func dspInit() {
 	mcCopy8Asm = func(dst []uint8, dstStride int, src []uint8, srcStride, w, h int) {
 		mcCopy8SSE(&dst[0], dstStride, &src[0], srcStride, w, h)
@@ -83,6 +86,10 @@ func dspInit() {
 
 	mcLinearAsm = func(dst []uint8, dstOff, dstStride int, src []uint8, srcOff, srcStride, step, w, h, f int) {
 		mcLinear8AVX2(&dst[dstOff], dstStride, &src[srcOff], srcStride, step, w, h, f)
+	}
+
+	combineAvgAsm = func(dst []uint8, off, stride int, a, b []uint8, w, h int) {
+		combineAvg8AVX2(&dst[off], stride, &a[0], &b[0], w, h)
 	}
 
 	deblockLumaRowAsm = func(pix []uint8, off, stride int, tc0 uint64, alpha, beta int32) {
