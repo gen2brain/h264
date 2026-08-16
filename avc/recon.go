@@ -1,5 +1,11 @@
 package avc
 
+// mbPoint is a macroblock's column and row, tabulated for the whole picture so
+// that addressing one costs no division.
+type mbPoint struct {
+	col, row int32
+}
+
 // mbLayout is where a macroblock's samples sit.
 type mbLayout struct {
 	pic  *Picture
@@ -9,8 +15,7 @@ type mbLayout struct {
 func (d *Decoder) startMB(addr int32) {
 	d.lay = d.layout(addr)
 
-	d.mbCol = addr % d.mbWidth
-	d.mbRow = addr / d.mbWidth
+	d.mbCol, d.mbRow = d.mbPos[addr].col, d.mbPos[addr].row
 
 	d.mbParity = 0
 	if d.mbaff {
@@ -19,14 +24,14 @@ func (d *Decoder) startMB(addr int32) {
 }
 
 func (d *Decoder) layout(addr int32) mbLayout {
-	w := d.mbWidth
-
 	if !d.mbaff {
-		return mbLayout{pic: d.cur, x: int(addr%w) * 16, y: int(addr/w) * 16}
+		p := d.mbPos[addr]
+
+		return mbLayout{pic: d.cur, x: int(p.col) * 16, y: int(p.row) * 16}
 	}
 
 	pair := addr / 2
-	col, row := int(pair%w), int(pair/w)
+	col, row := int(d.mbPos[pair].col), int(d.mbPos[pair].row)
 	parity := int(addr % 2)
 
 	if d.mbs[addr].field {

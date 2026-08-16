@@ -1294,7 +1294,7 @@ func (d *Decoder) fieldFlagInc(addr int32) int {
 	pair := addr / 2
 	w := d.mbWidth
 
-	if pair%w != 0 {
+	if d.mbPos[pair].col != 0 {
 		if a := d.available(addr, (pair-1)*2); a != mbUnavailable && d.mbs[a].field {
 			inc++
 		}

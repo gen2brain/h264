@@ -49,8 +49,9 @@ func (d *Decoder) neighborsFor(addr int32, deblock bool) neighbors {
 	}
 
 	if !d.mbaff {
-		left := addr%w != 0
-		right := (addr+1)%w != 0
+		col := d.mbPos[addr].col
+		left := col != 0
+		right := col != w-1
 
 		if left {
 			n.a = d.availableIn(&n, addr, addr-1)
@@ -74,7 +75,7 @@ func (d *Decoder) neighborsFor(addr int32, deblock bool) neighbors {
 	n.field = d.mbs[addr].field
 
 	pair := addr / 2
-	col, row := pair%w, pair/w
+	col, row := d.mbPos[pair].col, d.mbPos[pair].row
 
 	if col > 0 {
 		n.pa = (pair - 1) * 2

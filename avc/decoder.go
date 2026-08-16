@@ -261,6 +261,8 @@ type Decoder struct {
 
 	sig [64]uint8
 
+	mbPos []mbPoint
+
 	cb getBits
 	ca cabac
 }
@@ -376,9 +378,15 @@ func (d *Decoder) activate(s *SPS, p *PPS) error {
 	if n := w * h; cap(d.mbs) < n {
 		d.mbs = make([]mbInfo, n)
 		d.mvd = make([]int16, n*64)
+		d.mbPos = make([]mbPoint, n)
 	} else {
 		d.mbs = d.mbs[:n]
 		d.mvd = d.mvd[:n*64]
+		d.mbPos = d.mbPos[:n]
+	}
+
+	for i := range d.mbPos {
+		d.mbPos[i] = mbPoint{col: int32(i % w), row: int32(i / w)}
 	}
 
 	d.buf.maxRefFrames = max(int(s.MaxNumRefFrames), 1)

@@ -455,7 +455,7 @@ func (d *Decoder) inferField(addr int32) bool {
 	pair := addr / 2
 	w := d.mbWidth
 
-	if pair%w != 0 {
+	if d.mbPos[pair].col != 0 {
 		if a := d.available(addr, (pair-1)*2); a != mbUnavailable {
 			return d.mbs[a].field
 		}
