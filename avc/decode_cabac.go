@@ -977,8 +977,10 @@ func (d *Decoder) cbfIncDC(n neighbors, mb *mbInfo, bit uint8, i16 bool) int {
 	return get(n.a) + 2*get(n.b)
 }
 
-// residualCABAC is 9.3.3.1.3.
-func (d *Decoder) residualCABAC(ca *cabac, level []int32, cat, maxCoeff int) {
+var chromaDCScan = [4]uint8{0, 1, 2, 3}
+
+// residualCABAC is 9.3.2.3.
+func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCoeff int) {
 	var sig [64]bool
 
 	numCoeff := maxCoeff
@@ -1049,26 +1051,18 @@ func (d *Decoder) residualCABAC(ca *cabac, level []int32, cat, maxCoeff int) {
 			v = -v
 		}
 
-		level[i] = v
+		dst[scan[i]] = v
 	}
 }
 
 func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n neighbors, res *mbResidual) error {
 	*res = mbResidual{}
 
-	var block [64]int32
-
 	if mb.typ == mbTypeI16x16 {
-		clear(block[:16])
-
 		if ca.decision(ctxCodedBlockFlag+cbfBlockCatOffset[0]+d.cbfIncDC(n, mb, 1, true)) != 0 {
 			mb.cbfDC |= 1
 
-			d.residualCABAC(ca, block[:16], 0, 16)
-
-			for k := range 16 {
-				res.lumaDC[d.scan4x4[k]] = block[k]
-			}
+			d.residualCABAC(ca, res.lumaDC[:], d.scan4x4[:], 0, 16)
 		}
 	}
 
@@ -1078,12 +1072,7 @@ func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n neigh
 		}
 
 		if mb.trans8x8 {
-			clear(block[:64])
-			d.residualCABAC(ca, block[:64], 5, 64)
-
-			for k := range 64 {
-				res.luma8x8[blk8][d.scan8x8[k]] = block[k]
-			}
+			d.residualCABAC(ca, res.luma8x8[blk8][:], d.scan8x8[:], 5, 64)
 
 			for k := range 4 {
 				mb.nz[blk8*4+k] = 1
@@ -1101,19 +1090,13 @@ func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n neigh
 				cat, maxCoeff, start = 1, 15, 1
 			}
 
-			clear(block[:maxCoeff])
-
 			if ca.decision(ctxCodedBlockFlag+cbfBlockCatOffset[cat]+d.cbfIncLuma(n, addr, mb, x, y)) == 0 {
 				continue
 			}
 
 			mb.nz[blk] = 1
 
-			d.residualCABAC(ca, block[:maxCoeff], cat, maxCoeff)
-
-			for i := range maxCoeff {
-				res.luma[blk][d.scan4x4[start+i]] = block[i]
-			}
+			d.residualCABAC(ca, res.luma[blk][:], d.scan4x4[start:], cat, maxCoeff)
 		}
 	}
 
@@ -1126,17 +1109,13 @@ func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n neigh
 	}
 
 	for comp := range 2 {
-		clear(block[:4])
-
 		if ca.decision(ctxCodedBlockFlag+cbfBlockCatOffset[3]+d.cbfIncDC(n, mb, 2<<comp, false)) == 0 {
 			continue
 		}
 
 		mb.cbfDC |= 2 << comp
 
-		d.residualCABAC(ca, block[:4], 3, 4)
-
-		copy(res.chromaDC[comp][:4], block[:4])
+		d.residualCABAC(ca, res.chromaDC[comp][:], chromaDCScan[:], 3, 4)
 	}
 
 	if mb.cbpChroma == 2 {
@@ -1144,19 +1123,13 @@ func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n neigh
 			for blk := range 4 {
 				x, y := blk%2*4, blk/2*4
 
-				clear(block[:15])
-
 				if ca.decision(ctxCodedBlockFlag+cbfBlockCatOffset[4]+d.cbfIncChroma(n, addr, mb, x, y, comp)) == 0 {
 					continue
 				}
 
 				mb.nz[16+comp*4+blk] = 1
 
-				d.residualCABAC(ca, block[:15], 4, 15)
-
-				for i := range 15 {
-					res.chroma[comp][blk][d.scan4x4[1+i]] = block[i]
-				}
+				d.residualCABAC(ca, res.chroma[comp][blk][:], d.scan4x4[1:], 4, 15)
 			}
 		}
 	}
