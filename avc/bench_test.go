@@ -51,8 +51,40 @@ func benchStream(b *testing.B, name string) {
 
 func BenchmarkDecodeIntra(b *testing.B)   { benchStream(b, "intra_cabac_qp26.264") }
 func BenchmarkDecodeP(b *testing.B)       { benchStream(b, "p_cabac.264") }
-func BenchmarkDecodeB(b *testing.B)       { benchStream(b, "b_cabac.264") }
+func BenchmarkDecodeB(b *testing.B)       { benchStream(b, "b_temporal.264") }
 func BenchmarkDecodeCAVLC(b *testing.B)   { benchStream(b, "p_cavlc.264") }
 func BenchmarkDecodeMbaff(b *testing.B)   { benchStream(b, "cabac_mbaff_bands_p.264") }
 func BenchmarkDecode320x240(b *testing.B) { benchStream(b, "realworld_320x240.264") }
 func BenchmarkDecode720p(b *testing.B)    { benchStream(b, "realworld_720p.264") }
+
+func benchMcCopy(b *testing.B, w, h int, asm bool) {
+	b.Helper()
+
+	k := mcCopy8Asm
+	if asm && k == nil {
+		b.Skip("no kernel compiled in")
+	}
+
+	const stride = 1280
+
+	src := make([]uint8, stride*32)
+	dst := make([]uint8, stride*32)
+
+	b.SetBytes(int64(w * h))
+	b.ResetTimer()
+
+	for b.Loop() {
+		if asm {
+			k(dst, stride, src, stride, w, h)
+		} else {
+			mcCopy(dst, 0, stride, src, 0, stride, w, h)
+		}
+	}
+}
+
+func BenchmarkMcCopy16x16Go(b *testing.B)  { benchMcCopy(b, 16, 16, false) }
+func BenchmarkMcCopy16x16Asm(b *testing.B) { benchMcCopy(b, 16, 16, true) }
+func BenchmarkMcCopy8x8Go(b *testing.B)    { benchMcCopy(b, 8, 8, false) }
+func BenchmarkMcCopy8x8Asm(b *testing.B)   { benchMcCopy(b, 8, 8, true) }
+func BenchmarkMcCopy4x4Go(b *testing.B)    { benchMcCopy(b, 4, 4, false) }
+func BenchmarkMcCopy4x4Asm(b *testing.B)   { benchMcCopy(b, 4, 4, true) }

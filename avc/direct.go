@@ -42,7 +42,7 @@ func (d *Decoder) setColocated(r refPic) {
 	}
 }
 
-func (d *Decoder) colBlock(addr int32, x, y int) (mvInfo, bool) {
+func (d *Decoder) colBlock(x, y int) (mvInfo, bool) {
 	c := &d.col
 	if c.pic == nil || c.pic.col == nil {
 		return mvInfo{}, false
@@ -53,7 +53,7 @@ func (d *Decoder) colBlock(addr int32, x, y int) (mvInfo, bool) {
 	}
 
 	w := int32(c.pic.colW)
-	mbx, mby := addr%d.mbWidth, addr/d.mbWidth
+	mbx, mby := d.mbCol, d.mbRow
 
 	var mbAddr int32
 
@@ -113,7 +113,7 @@ func (d *Decoder) colZero(addr int32, x, y int) bool {
 		return false
 	}
 
-	c, ok := d.colBlock(addr, x, y)
+	c, ok := d.colBlock(x, y)
 	if !ok {
 		return false
 	}
@@ -186,7 +186,7 @@ func (d *Decoder) directTemporal(addr int32, x, y, w, h int) {
 func (d *Decoder) temporalAt(addr int32, x, y int) mvInfo {
 	m := mvInfo{refIdx: [2]int8{0, 0}}
 
-	c, ok := d.colBlock(addr, x, y)
+	c, ok := d.colBlock(x, y)
 	if !ok {
 		m.ref[0] = d.refIdent(0, 0)
 		m.ref[1] = d.refIdent(0, 1)

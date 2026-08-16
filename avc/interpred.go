@@ -12,137 +12,363 @@ func clampCoord(v, n int) int {
 	return v
 }
 
+// mcInterior reports a block that reads only samples inside the picture.
+func mcInterior(x, y, w, h, picW, picH int) bool {
+	return x >= 0 && y >= 0 && x+w <= picW && y+h <= picH
+}
+
 func tap6(a, b, c, d, e, f int32) int32 {
 	return a - 5*b + 20*c + 20*d - 5*e + f
 }
 
+// emulate is the sample repetition of 8.4.2.2.1.
+func emulate[P pixel](dst []P, dstStride int, src []P, srcStride, picW, picH, x, y, w, h int) {
+	for j := range h {
+		o := j * dstStride
+		row := dst[o : o+w]
+		s := clampCoord(y+j, picH) * srcStride
+
+		for i := range w {
+			row[i] = src[s+clampCoord(x+i, picW)]
+		}
+	}
+}
+
 // predLuma is 8.4.2.2.1.
-func predLuma(dst []int32, dstStride int, ref []uint8, stride, picW, picH, x, y, fx, fy, w, h int) {
-	var ext [21 + 5][21 + 5]int32
+func predLuma[P pixel](dst []P, off, stride int, ref []P, refStride, picW, picH,
+	x, y, fx, fy, w, h int, maxVal int32,
+) {
+	var lx, rx, ly, ry int
+
+	if fx != 0 {
+		lx, rx = 2, 3
+	}
+
+	if fy != 0 {
+		ly, ry = 2, 3
+	}
+
+	src, srcOff, srcStride := ref, y*refStride+x, refStride
+
+	if !mcInterior(x-lx, y-ly, w+lx+rx, h+ly+ry, picW, picH) {
+		var buf [21 * 21]P
+
+		bw := w + lx + rx
+
+		emulate(buf[:], bw, ref, refStride, picW, picH, x-lx, y-ly, bw, h+ly+ry)
+
+		src, srcOff, srcStride = buf[:], ly*bw+lx, bw
+	}
+
+	switch {
+	case fx == 0 && fy == 0:
+		mcCopy(dst, off, stride, src, srcOff, srcStride, w, h)
+	case fy == 0:
+		mcTapH(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fx), maxVal)
+	case fx == 0:
+		mcTapV(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fy), maxVal)
+	case fx == 2 || fy == 2:
+		mcTapHV(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
+	default:
+		mcDiag(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
+	}
+}
+
+func avgPos(f int) int {
+	if f == 2 {
+		return -1
+	}
+
+	return f >> 1
+}
+
+func mcCopy[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h int) {
+	for j := range h {
+		o := off + j*stride
+		s := srcOff + j*srcStride
+
+		copy(dst[o:o+w], src[s:s+w])
+	}
+}
+
+// mcTapH and mcTapV are the six-tap half-sample filter of 8.4.2.2.1.
+func mcTapH[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h, avg int,
+	maxVal int32,
+) {
+	for j := range h {
+		o := off + j*stride
+		row := dst[o : o+w]
+		s := srcOff + j*srcStride
+
+		for i := range w {
+			k := s + i
+
+			v := clip1((tap6(int32(src[k-2]), int32(src[k-1]), int32(src[k]),
+				int32(src[k+1]), int32(src[k+2]), int32(src[k+3]))+16)>>5, maxVal)
+
+			if avg >= 0 {
+				v = (v + int32(src[k+avg]) + 1) >> 1
+			}
+
+			row[i] = P(v)
+		}
+	}
+}
+
+func mcTapV[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h, avg int,
+	maxVal int32,
+) {
+	s2 := 2 * srcStride
+	s3 := 3 * srcStride
+
+	for j := range h {
+		o := off + j*stride
+		row := dst[o : o+w]
+		s := srcOff + j*srcStride
+
+		for i := range w {
+			k := s + i
+
+			v := clip1((tap6(int32(src[k-s2]), int32(src[k-srcStride]), int32(src[k]),
+				int32(src[k+srcStride]), int32(src[k+s2]), int32(src[k+s3]))+16)>>5, maxVal)
+
+			if avg >= 0 {
+				v = (v + int32(src[k+avg*srcStride]) + 1) >> 1
+			}
+
+			row[i] = P(v)
+		}
+	}
+}
+
+// mcDiag is the diagonal quarter-sample positions of 8.4.2.2.1.
+func mcDiag[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h, fx, fy int,
+	maxVal int32,
+) {
+	dx, dy := fx>>1, fy>>1
+
+	s2 := 2 * srcStride
+	s3 := 3 * srcStride
+
+	for j := range h {
+		o := off + j*stride
+		row := dst[o : o+w]
+
+		a := srcOff + (j+dy)*srcStride
+		b := srcOff + j*srcStride + dx
+
+		for i := range w {
+			k, m := a+i, b+i
+
+			hor := clip1((tap6(int32(src[k-2]), int32(src[k-1]), int32(src[k]),
+				int32(src[k+1]), int32(src[k+2]), int32(src[k+3]))+16)>>5, maxVal)
+
+			ver := clip1((tap6(int32(src[m-s2]), int32(src[m-srcStride]), int32(src[m]),
+				int32(src[m+srcStride]), int32(src[m+s2]), int32(src[m+s3]))+16)>>5, maxVal)
+
+			row[i] = P((hor + ver + 1) >> 1)
+		}
+	}
+}
+
+// mcTapHV is the centre position of 8.4.2.2.1.
+func mcTapHV[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h, fx, fy int,
+	maxVal int32,
+) {
+	var inter [21 * 16]int32
 
 	for j := range h + 5 {
-		sy := clampCoord(y-2+j, picH)
+		o := j * w
+		row := inter[o : o+w]
+		s := srcOff + (j-2)*srcStride
 
-		for i := range w + 5 {
-			ext[j][i] = int32(ref[sy*stride+clampCoord(x-2+i, picW)])
+		for i := range w {
+			k := s + i
+
+			row[i] = tap6(int32(src[k-2]), int32(src[k-1]), int32(src[k]),
+				int32(src[k+1]), int32(src[k+2]), int32(src[k+3]))
 		}
 	}
 
-	if fx == 0 && fy == 0 {
-		for j := range h {
+	s2 := 2 * srcStride
+	s3 := 3 * srcStride
+
+	var mid [16]int32
+
+	for j := range h {
+		p := j * w
+
+		for i := range w {
+			k := p + i
+
+			mid[i] = clip1((tap6(inter[k], inter[k+w], inter[k+2*w], inter[k+3*w],
+				inter[k+4*w], inter[k+5*w])+512)>>10, maxVal)
+		}
+
+		o := off + j*stride
+		row := dst[o : o+w]
+
+		switch {
+		case fx == 2 && fy == 2:
 			for i := range w {
-				dst[j*dstStride+i] = ext[j+2][i+2]
+				row[i] = P(mid[i])
 			}
-		}
+		case fx == 2:
+			q := (j + 2 + (fy >> 1)) * w
 
-		return
-	}
-
-	var b1 [21 + 5][21]int32
-
-	for j := range h + 5 {
-		for i := range w {
-			b1[j][i] = tap6(ext[j][i], ext[j][i+1], ext[j][i+2], ext[j][i+3], ext[j][i+4], ext[j][i+5])
-		}
-	}
-
-	var h1 [21][21 + 5]int32
-
-	for j := range h {
-		for i := range w + 5 {
-			h1[j][i] = tap6(ext[j][i], ext[j+1][i], ext[j+2][i], ext[j+3][i], ext[j+4][i], ext[j+5][i])
-		}
-	}
-
-	half := func(v int32) int32 { return clip1((v+16)>>5, 255) }
-
-	for j := range h {
-		for i := range w {
-			g := ext[j+2][i+2]
-			hh := ext[j+2][i+3]
-			m := ext[j+3][i+2]
-
-			bb := half(b1[j+2][i])
-			ss := half(b1[j+3][i])
-			hv := half(h1[j][i+2])
-			mv := half(h1[j][i+3])
-
-			var jj int32
-
-			if fx == 2 || fy == 2 {
-				j1 := tap6(b1[j][i], b1[j+1][i], b1[j+2][i], b1[j+3][i], b1[j+4][i], b1[j+5][i])
-				jj = clip1((j1+512)>>10, 255)
+			for i := range w {
+				hor := clip1((inter[q+i]+16)>>5, maxVal)
+				row[i] = P((hor + mid[i] + 1) >> 1)
 			}
+		default:
+			b := srcOff + j*srcStride + (fx >> 1)
 
-			var v int32
+			for i := range w {
+				m := b + i
 
-			switch fy*4 + fx {
-			case 0:
-				v = g
-			case 1:
-				v = (g + bb + 1) >> 1
-			case 2:
-				v = bb
-			case 3:
-				v = (hh + bb + 1) >> 1
-			case 4:
-				v = (g + hv + 1) >> 1
-			case 5:
-				v = (bb + hv + 1) >> 1
-			case 6:
-				v = (bb + jj + 1) >> 1
-			case 7:
-				v = (bb + mv + 1) >> 1
-			case 8:
-				v = hv
-			case 9:
-				v = (hv + jj + 1) >> 1
-			case 10:
-				v = jj
-			case 11:
-				v = (jj + mv + 1) >> 1
-			case 12:
-				v = (m + hv + 1) >> 1
-			case 13:
-				v = (hv + ss + 1) >> 1
-			case 14:
-				v = (jj + ss + 1) >> 1
-			case 15:
-				v = (mv + ss + 1) >> 1
+				ver := clip1((tap6(int32(src[m-s2]), int32(src[m-srcStride]), int32(src[m]),
+					int32(src[m+srcStride]), int32(src[m+s2]), int32(src[m+s3]))+16)>>5, maxVal)
+
+				row[i] = P((ver + mid[i] + 1) >> 1)
 			}
-
-			dst[j*dstStride+i] = v
 		}
 	}
 }
 
 // predChroma is 8.4.2.2.2.
-func predChroma(dst []int32, dstStride int, ref []uint8, stride, picW, picH, x, y, fx, fy, w, h int) {
+func predChroma[P pixel](dst []P, off, stride int, ref []P, refStride, picW, picH,
+	x, y, fx, fy, w, h int,
+) {
+	var rx, ry int
+
+	if fx != 0 {
+		rx = 1
+	}
+
+	if fy != 0 {
+		ry = 1
+	}
+
+	src, srcOff, srcStride := ref, y*refStride+x, refStride
+
+	if !mcInterior(x, y, w+rx, h+ry, picW, picH) {
+		var buf [17 * 17]P
+
+		bw := w + rx
+
+		emulate(buf[:], bw, ref, refStride, picW, picH, x, y, bw, h+ry)
+
+		src, srcOff, srcStride = buf[:], 0, bw
+	}
+
+	switch {
+	case fx == 0 && fy == 0:
+		mcCopy(dst, off, stride, src, srcOff, srcStride, w, h)
+	case fy == 0:
+		mcLinear(dst, off, stride, src, srcOff, srcStride, 1, w, h, fx)
+	case fx == 0:
+		mcLinear(dst, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
+	default:
+		mcChroma(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy)
+	}
+}
+
+// mcLinear is 8.4.2.2.2 where one fraction is zero, step selecting the axis.
+func mcLinear[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, step, w, h, f int) {
+	a0, a1 := int32(8-f), int32(f)
+
 	for j := range h {
-		y0 := clampCoord(y+j, picH)
-		y1 := clampCoord(y+j+1, picH)
+		o := off + j*stride
+		row := dst[o : o+w]
+		s := srcOff + j*srcStride
 
 		for i := range w {
-			x0 := clampCoord(x+i, picW)
-			x1 := clampCoord(x+i+1, picW)
-
-			a := int32(ref[y0*stride+x0])
-			b := int32(ref[y0*stride+x1])
-			c := int32(ref[y1*stride+x0])
-			d := int32(ref[y1*stride+x1])
-
-			dst[j*dstStride+i] = (int32(8-fx)*int32(8-fy)*a + int32(fx)*int32(8-fy)*b +
-				int32(8-fx)*int32(fy)*c + int32(fx)*int32(fy)*d + 32) >> 6
+			row[i] = P((a0*int32(src[s+i]) + a1*int32(src[s+i+step]) + 4) >> 3)
 		}
 	}
 }
 
-func writeBlock(dst []uint8, off, stride int, src []int32, srcStride, w, h int, maxVal int32) {
+func mcChroma[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h, fx, fy int) {
+	a0 := int32((8 - fx) * (8 - fy))
+	a1 := int32(fx * (8 - fy))
+	a2 := int32((8 - fx) * fy)
+	a3 := int32(fx * fy)
+
 	for j := range h {
-		row := dst[off+j*stride:]
+		o := off + j*stride
+		row := dst[o : o+w]
+
+		s0 := srcOff + j*srcStride
+		s1 := s0 + srcStride
 
 		for i := range w {
-			row[i] = uint8(clip1(src[j*srcStride+i], maxVal))
+			row[i] = P((a0*int32(src[s0+i]) + a1*int32(src[s0+i+1]) +
+				a2*int32(src[s1+i]) + a3*int32(src[s1+i+1]) + 32) >> 6)
+		}
+	}
+}
+
+// applyWeight is the explicit weighted sample prediction of 8.4.2.3.2.
+func applyWeight[P pixel](dst []P, off, stride int, src []P, w, h int,
+	weight, offset int32, denom uint32, maxVal int32,
+) {
+	for j := range h {
+		o := off + j*stride
+		row := dst[o : o+w]
+		in := src[j*w : j*w+w]
+
+		for i := range row {
+			v := int32(in[i]) * weight
+
+			if denom >= 1 {
+				v = (v + 1<<(denom-1)) >> denom
+			}
+
+			row[i] = P(clip1(v+offset, maxVal))
+		}
+	}
+}
+
+// combineAvg is combine where the weights are equal and the offsets zero.
+func combineAvg[P pixel](dst []P, off, stride int, a, b []P, w, h int) {
+	for j := range h {
+		o := off + j*stride
+		row := dst[o : o+w]
+
+		ra := a[j*w : j*w+w]
+		rb := b[j*w : j*w+w]
+
+		for i := range row {
+			row[i] = P((int32(ra[i]) + int32(rb[i]) + 1) >> 1)
+		}
+	}
+}
+
+// combine is the bi-prediction of 8.4.2.3, over two packed predictions.
+func combine[P pixel](dst []P, off, stride int, a, b []P, w, h int,
+	w0, w1, o0, o1 int32, logWD uint32, maxVal int32,
+) {
+	round := int32(1) << logWD
+	offset := (o0 + o1 + 1) >> 1
+
+	shift := logWD + 1
+
+	if w0 == 1<<logWD && w1 == w0 && offset == 0 {
+		combineAvg(dst, off, stride, a, b, w, h)
+
+		return
+	}
+
+	for j := range h {
+		o := off + j*stride
+		row := dst[o : o+w]
+
+		ra := a[j*w : j*w+w]
+		rb := b[j*w : j*w+w]
+
+		for i := range row {
+			v := (int32(ra[i])*w0 + int32(rb[i])*w1 + round) >> shift
+			row[i] = P(clip1(v+offset, maxVal))
 		}
 	}
 }

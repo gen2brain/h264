@@ -9,6 +9,9 @@ type mbLayout struct {
 func (d *Decoder) startMB(addr int32) {
 	d.lay = d.layout(addr)
 
+	d.mbCol = addr % d.mbWidth
+	d.mbRow = addr / d.mbWidth
+
 	d.mbParity = 0
 	if d.mbaff {
 		d.mbParity = int(addr % 2)
@@ -78,7 +81,73 @@ func (d *Decoder) chromaAt(n *neighbors, xN, yN, comp, w, h int) int32 {
 	return int32(plane[(l.y/2+yW)*l.pic.StrideC+l.x/2+xW])
 }
 
-func (d *Decoder) lumaRefs4x4(n *neighbors, bx, by, blk, size int) refSamples {
+func (d *Decoder) lumaRun(n *neighbors, xN, yN, count int, vertical bool, out []int32) {
+	if vertical && d.mbaff && xN < 0 && d.pairField(n.pa) != n.field {
+		for i := range count {
+			out[i] = d.lumaAt(n, xN, yN+i)
+		}
+
+		return
+	}
+
+	a, xW, yW := d.loc(n, xN, yN, 16, 16)
+	if a == curMb {
+		a = n.addr
+	}
+
+	l := d.layout(a)
+	p := l.pic
+
+	off := (l.y+yW)*p.StrideY + l.x + xW
+
+	step := 1
+	if vertical {
+		step = p.StrideY
+	}
+
+	for i := range count {
+		out[i] = int32(p.Y[off])
+		off += step
+	}
+}
+
+func (d *Decoder) chromaRun(n *neighbors, xN, yN, count, comp, w, h int, vertical bool, out []int32) {
+	if vertical && d.mbaff && xN < 0 && d.pairField(n.pa) != n.field {
+		for i := range count {
+			out[i] = d.chromaAt(n, xN, yN+i, comp, w, h)
+		}
+
+		return
+	}
+
+	a, xW, yW := d.loc(n, xN, yN, w, h)
+	if a == curMb {
+		a = n.addr
+	}
+
+	l := d.layout(a)
+	p := l.pic
+
+	plane := p.Cb
+	if comp == 1 {
+		plane = p.Cr
+	}
+
+	off := (l.y/2+yW)*p.StrideC + l.x/2 + xW
+
+	step := 1
+	if vertical {
+		step = p.StrideC
+	}
+
+	for i := range count {
+		out[i] = int32(plane[off])
+		off += step
+	}
+}
+
+// lumaRefs is the reference sample derivation of 8.3.1.2 and 8.3.2.2.
+func (d *Decoder) lumaRefs(n *neighbors, bx, by, blk, size int) refSamples {
 	var r refSamples
 
 	r.haveLeft = d.intraAvailable(n, bx-1, by, blk, 16, 16)
@@ -86,28 +155,23 @@ func (d *Decoder) lumaRefs4x4(n *neighbors, bx, by, blk, size int) refSamples {
 	r.haveCorner = d.intraAvailable(n, bx-1, by-1, blk, 16, 16)
 
 	if r.haveTop {
-		for i := range size {
-			r.top[i] = d.lumaAt(n, bx+i, by-1)
-		}
+		d.lumaRun(n, bx, by-1, size, false, r.top[:])
 
-		got := size
-
-		for i := range size {
+		for i := 0; i < size; i += 4 {
 			if d.intraAvailable(n, bx+size+i, by-1, blk, 16, 16) {
-				r.top[size+i] = d.lumaAt(n, bx+size+i, by-1)
-				got++
-			} else {
-				r.top[size+i] = r.top[size-1]
+				d.lumaRun(n, bx+size+i, by-1, 4, false, r.top[size+i:])
+
+				continue
+			}
+
+			for k := range 4 {
+				r.top[size+i+k] = r.top[size-1]
 			}
 		}
-
-		r.haveTopRt = got > size
 	}
 
 	if r.haveLeft {
-		for i := range size {
-			r.left[i] = d.lumaAt(n, bx-1, by+i)
-		}
+		d.lumaRun(n, bx-1, by, size, true, r.left[:])
 	}
 
 	if r.haveCorner {
@@ -150,7 +214,7 @@ func (d *Decoder) reconI4x4(n *neighbors, lay mbLayout, mb *mbInfo, res *mbResid
 		bx, by := int(blk4x4X[blk]), int(blk4x4Y[blk])
 		x, y := lay.x+bx, lay.y+by
 
-		r := d.lumaRefs4x4(n, bx, by, blk, 4)
+		r := d.lumaRefs(n, bx, by, blk, 4)
 
 		off := y*p.StrideY + x
 		predIntra4x4(p.Y, off, p.StrideY, int(mb.i4Modes[blk]), &r, 255)
@@ -175,7 +239,7 @@ func (d *Decoder) reconI8x8(n *neighbors, lay mbLayout, mb *mbInfo, res *mbResid
 		bx, by := int(blk8x8X[blk8]), int(blk8x8Y[blk8])
 		x, y := lay.x+bx, lay.y+by
 
-		r := d.lumaRefs8x8(n, bx, by, blk8)
+		r := d.lumaRefs(n, bx, by, blk8*4, 8)
 
 		off := y*p.StrideY + x
 		predIntra8x8(p.Y, off, p.StrideY, int(mb.i4Modes[blk8*4]), &r, 255)
@@ -192,42 +256,6 @@ func (d *Decoder) reconI8x8(n *neighbors, lay mbLayout, mb *mbInfo, res *mbResid
 	}
 }
 
-func (d *Decoder) lumaRefs8x8(n *neighbors, bx, by, blk8 int) refSamples {
-	var r refSamples
-
-	first := blk8 * 4
-
-	r.haveLeft = d.intraAvailable(n, bx-1, by, first, 16, 16)
-	r.haveTop = d.intraAvailable(n, bx, by-1, first, 16, 16)
-	r.haveCorner = d.intraAvailable(n, bx-1, by-1, first, 16, 16)
-
-	if r.haveTop {
-		for i := range 8 {
-			r.top[i] = d.lumaAt(n, bx+i, by-1)
-		}
-
-		for i := range 8 {
-			if d.intraAvailable(n, bx+8+i, by-1, first, 16, 16) {
-				r.top[8+i] = d.lumaAt(n, bx+8+i, by-1)
-			} else {
-				r.top[8+i] = r.top[7]
-			}
-		}
-	}
-
-	if r.haveLeft {
-		for i := range 8 {
-			r.left[i] = d.lumaAt(n, bx-1, by+i)
-		}
-	}
-
-	if r.haveCorner {
-		r.corner = d.lumaAt(n, bx-1, by-1)
-	}
-
-	return r
-}
-
 func (d *Decoder) reconI16x16(n *neighbors, lay mbLayout, mb *mbInfo, res *mbResidual, qpY int32) {
 	p := lay.pic
 	px, py := lay.x, lay.y
@@ -239,15 +267,11 @@ func (d *Decoder) reconI16x16(n *neighbors, lay mbLayout, mb *mbInfo, res *mbRes
 	r.haveCorner = d.mbIntraAvailable(n.d)
 
 	if r.haveTop {
-		for i := range 16 {
-			r.top[i] = d.lumaAt(n, i, -1)
-		}
+		d.lumaRun(n, 0, -1, 16, false, r.top[:])
 	}
 
 	if r.haveLeft {
-		for i := range 16 {
-			r.left[i] = d.lumaAt(n, -1, i)
-		}
+		d.lumaRun(n, -1, 0, 16, true, r.left[:])
 	}
 
 	if r.haveCorner {
@@ -310,15 +334,11 @@ func (d *Decoder) reconChroma(n *neighbors, lay mbLayout, mb *mbInfo, res *mbRes
 		r.haveCorner = d.mbIntraAvailable(n.d)
 
 		if r.haveTop {
-			for i := range w {
-				r.top[i] = d.chromaAt(n, i, -1, comp, w, h)
-			}
+			d.chromaRun(n, 0, -1, w, comp, w, h, false, r.top[:])
 		}
 
 		if r.haveLeft {
-			for i := range h {
-				r.left[i] = d.chromaAt(n, -1, i, comp, w, h)
-			}
+			d.chromaRun(n, -1, 0, h, comp, w, h, true, r.left[:])
 		}
 
 		if r.haveCorner {
@@ -382,39 +402,45 @@ func dequant4x4AC(block *[16]int32, scale *[16]int32, qp int32) {
 
 func addResidual4x4[P pixel](dst []P, off, stride int, b *[16]int32, maxVal int32) {
 	for y := range 4 {
-		row := dst[off+y*stride:]
+		o := off + y*stride
+		row := dst[o : o+4]
+		res := b[y*4 : y*4+4]
 
-		for x := range 4 {
-			row[x] = P(clip1(int32(row[x])+b[y*4+x], maxVal))
+		for x := range row {
+			row[x] = P(clip1(int32(row[x])+res[x], maxVal))
 		}
 	}
 }
 
 func addResidual8x8[P pixel](dst []P, off, stride int, b *[64]int32, maxVal int32) {
 	for y := range 8 {
-		row := dst[off+y*stride:]
+		o := off + y*stride
+		row := dst[o : o+8]
+		res := b[y*8 : y*8+8]
 
-		for x := range 8 {
-			row[x] = P(clip1(int32(row[x])+b[y*8+x], maxVal))
+		for x := range row {
+			row[x] = P(clip1(int32(row[x])+res[x], maxVal))
 		}
 	}
 }
 
-func (d *Decoder) predictLuma(dst *[16 * 16]int32, addr int32, x, y, w, h int, mv [2]int16, refIdx int8, list int) {
-	ref := d.refPicture(list, refIdx)
+func (d *Decoder) predictLuma(r refPic, dst []uint8, off, stride, x, y, w, h int, mv [2]int16) {
+	ref := r.pic
 	if ref == nil {
 		return
 	}
 
-	px := d.lay.x + x
-	py := d.lay.y + y
+	sx := d.lay.x + x + int(mv[0]>>2)
+	sy := d.lay.y + y + int(mv[1]>>2)
 
-	predLuma(dst[:], w, ref.Y, ref.StrideY, ref.Width, ref.Height,
-		px+int(mv[0]>>2), py+int(mv[1]>>2), int(mv[0]&3), int(mv[1]&3), w, h)
+	fx, fy := int(mv[0]&3), int(mv[1]&3)
+
+	predLuma(dst, off, stride, ref.Y, ref.StrideY, ref.Width, ref.Height,
+		sx, sy, fx, fy, w, h, 255)
 }
 
-func (d *Decoder) predictChroma(dst *[16 * 16]int32, addr int32, x, y, w, h int, mv [2]int16, refIdx int8, list, comp int) {
-	ref := d.refPicture(list, refIdx)
+func (d *Decoder) predictChroma(r refPic, dst []uint8, off, stride, x, y, w, h int, mv [2]int16, comp int) {
+	ref := r.pic
 	if ref == nil {
 		return
 	}
@@ -427,14 +453,21 @@ func (d *Decoder) predictChroma(dst *[16 * 16]int32, addr int32, x, y, w, h int,
 		src = ref.Cr
 	}
 
-	mvy := mv[1] + d.chromaFieldOffset(list, refIdx)
+	mvy := mv[1] + d.chromaFieldOffset(r)
 
-	predChroma(dst[:], w/2, src, ref.StrideC, ref.WidthC, ref.HeightC,
-		px/2+int(mv[0]>>3), py/2+int(mvy>>3), int(mv[0]&7), int(mvy&7), w/2, h/2)
+	sx := px/2 + int(mv[0]>>3)
+	sy := py/2 + int(mvy>>3)
+
+	fx, fy := int(mv[0]&7), int(mvy&7)
+
+	cw, ch := w/2, h/2
+
+	predChroma(dst, off, stride, src, ref.StrideC, ref.WidthC, ref.HeightC,
+		sx, sy, fx, fy, cw, ch)
 }
 
 // chromaFieldOffset is 8.4.1.4.
-func (d *Decoder) chromaFieldOffset(list int, idx int8) int16 {
+func (d *Decoder) chromaFieldOffset(r refPic) int16 {
 	parity := d.bottom
 
 	switch {
@@ -444,7 +477,6 @@ func (d *Decoder) chromaFieldOffset(list int, idx int8) int16 {
 		return 0
 	}
 
-	r := d.refEntry(list, idx)
 	if r.pic == nil || r.parity == parFrame || r.parity == parity {
 		return 0
 	}
@@ -456,29 +488,34 @@ func (d *Decoder) chromaFieldOffset(list int, idx int8) int16 {
 	return -2
 }
 
-func (d *Decoder) motionCompensate(addr int32, x, y, w, h int, mv [2]int16, refIdx int8, list int, accumulate bool) {
-	ref := d.refPicture(list, refIdx)
-	if ref == nil {
+func (d *Decoder) motionCompensate(r refPic, x, y, w, h int, mv [2]int16, refIdx int8, list int) {
+	cur := d.lay.pic
+	if r.pic == nil {
 		return
 	}
-
-	cur := d.lay.pic
 
 	px := d.lay.x + x
 	py := d.lay.y + y
 
-	var tmp [16 * 16]int32
+	var wt *predWeight
 
-	d.predictLuma(&tmp, addr, x, y, w, h, mv, refIdx, list)
-
-	weights := d.weightsFor(list)
-
-	if weights != nil && int(refIdx) < len(weights) {
-		wt := &weights[refIdx]
-		applyWeight(tmp[:], w, w, h, wt.lumaWeight, wt.lumaOffset, d.lumaDenom)
+	if weights := d.weightsFor(list); weights != nil && int(refIdx) < len(weights) {
+		wt = &weights[refIdx]
 	}
 
-	writeBlock(cur.Y, py*cur.StrideY+px, cur.StrideY, tmp[:], w, w, h, 255)
+	if mcCopy8Asm != nil && d.plainWeights(wt) && d.copyPart(r, x, y, w, h, mv) {
+		return
+	}
+
+	if wt == nil || identityWeight(wt.lumaWeight, wt.lumaOffset, d.lumaDenom) {
+		d.predictLuma(r, cur.Y, py*cur.StrideY+px, cur.StrideY, x, y, w, h, mv)
+	} else {
+		var tmp [16 * 16]uint8
+
+		d.predictLuma(r, tmp[:], 0, w, x, y, w, h, mv)
+		applyWeight(cur.Y, py*cur.StrideY+px, cur.StrideY, tmp[:], w, h,
+			wt.lumaWeight, wt.lumaOffset, d.lumaDenom, 255)
+	}
 
 	if cur.WidthC == 0 {
 		return
@@ -488,20 +525,78 @@ func (d *Decoder) motionCompensate(addr int32, x, y, w, h int, mv [2]int16, refI
 	cxp, cyp := px/2, py/2
 
 	for comp := range 2 {
-		d.predictChroma(&tmp, addr, x, y, w, h, mv, refIdx, list, comp)
-
-		if weights != nil && int(refIdx) < len(weights) {
-			wt := &weights[refIdx]
-			applyWeight(tmp[:], cw, cw, ch, wt.chromaWeight[comp], wt.chromaOffset[comp], d.chromaDenom)
-		}
-
 		dst := cur.Cb
 		if comp == 1 {
 			dst = cur.Cr
 		}
 
-		writeBlock(dst, cyp*cur.StrideC+cxp, cur.StrideC, tmp[:], cw, cw, ch, 255)
+		if wt == nil || identityWeight(wt.chromaWeight[comp], wt.chromaOffset[comp], d.chromaDenom) {
+			d.predictChroma(r, dst, cyp*cur.StrideC+cxp, cur.StrideC, x, y, w, h, mv, comp)
+
+			continue
+		}
+
+		var tmp [16 * 16]uint8
+
+		d.predictChroma(r, tmp[:], 0, cw, x, y, w, h, mv, comp)
+		applyWeight(dst, cyp*cur.StrideC+cxp, cur.StrideC, tmp[:], cw, ch,
+			wt.chromaWeight[comp], wt.chromaOffset[comp], d.chromaDenom, 255)
 	}
+}
+
+func (d *Decoder) plainWeights(wt *predWeight) bool {
+	return wt == nil || (identityWeight(wt.lumaWeight, wt.lumaOffset, d.lumaDenom) &&
+		identityWeight(wt.chromaWeight[0], wt.chromaOffset[0], d.chromaDenom) &&
+		identityWeight(wt.chromaWeight[1], wt.chromaOffset[1], d.chromaDenom))
+}
+
+func (d *Decoder) copyPart(r refPic, x, y, w, h int, mv [2]int16) bool {
+	if mv[0]&3 != 0 || mv[1]&3 != 0 {
+		return false
+	}
+
+	ref, cur := r.pic, d.lay.pic
+
+	px := d.lay.x + x
+	py := d.lay.y + y
+
+	sx := px + int(mv[0]>>2)
+	sy := py + int(mv[1]>>2)
+
+	if !mcInterior(sx, sy, w, h, ref.Width, ref.Height) {
+		return false
+	}
+
+	if cur.WidthC != 0 {
+		mvy := mv[1] + d.chromaFieldOffset(r)
+
+		if mv[0]&7 != 0 || mvy&7 != 0 {
+			return false
+		}
+
+		cw, ch := w/2, h/2
+
+		csx := px/2 + int(mv[0]>>3)
+		csy := py/2 + int(mvy>>3)
+
+		if !mcInterior(csx, csy, cw, ch, ref.WidthC, ref.HeightC) {
+			return false
+		}
+
+		mcCopy8Asm(cur.Cb[py/2*cur.StrideC+px/2:], cur.StrideC,
+			ref.Cb[csy*ref.StrideC+csx:], ref.StrideC, cw, ch)
+		mcCopy8Asm(cur.Cr[py/2*cur.StrideC+px/2:], cur.StrideC,
+			ref.Cr[csy*ref.StrideC+csx:], ref.StrideC, cw, ch)
+	}
+
+	mcCopy8Asm(cur.Y[py*cur.StrideY+px:], cur.StrideY, ref.Y[sy*ref.StrideY+sx:], ref.StrideY, w, h)
+
+	return true
+}
+
+// identityWeight reports a weight that 8.4.2.3.2 leaves every sample unchanged.
+func identityWeight(weight, offset int32, denom uint32) bool {
+	return offset == 0 && weight == 1<<denom
 }
 
 func (d *Decoder) weightsFor(list int) []predWeight {
@@ -595,23 +690,6 @@ func (d *Decoder) reconChromaResidual(addr int32, mb *mbInfo, res *mbResidual, p
 			idct4x4(&b)
 
 			addResidual4x4(plane, (cy+blk/2*4)*p.StrideC+cx+blk%2*4, p.StrideC, &b, 255)
-		}
-	}
-}
-
-// applyWeight is the explicit weighted sample prediction of 8.4.2.3.2.
-func applyWeight(b []int32, stride, w, h int, weight, offset int32, denom uint32) {
-	for j := range h {
-		row := b[j*stride:]
-
-		for i := range w {
-			if denom >= 1 {
-				row[i] = (row[i]*weight + 1<<(denom-1)) >> denom
-			} else {
-				row[i] = row[i] * weight
-			}
-
-			row[i] += offset
 		}
 	}
 }

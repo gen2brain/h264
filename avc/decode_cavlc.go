@@ -977,7 +977,7 @@ func (d *Decoder) decodePSkip(addr int32, mb *mbInfo, qpY int32) {
 
 	d.clearMV(addr, 0, 0, 16, 16)
 	d.storeMV(addr, 0, 0, 16, 16, 0, mv, 0, d.refIdent(0, 0))
-	d.motionCompensate(addr, 0, 0, 16, 16, mv, 0, 0, false)
+	d.motionCompensate(d.refEntry(0, 0), 0, 0, 16, 16, mv, 0, 0)
 }
 
 func (d *Decoder) decodeInterPred(c *getBits, h *SliceHeader, addr int32, mb *mbInfo) error {
@@ -1013,7 +1013,7 @@ func (d *Decoder) decodeInterPred(c *getBits, h *SliceHeader, addr int32, mb *mb
 		mv := [2]int16{pred[0] + int16(c.se()), pred[1] + int16(c.se())}
 
 		d.storeMV(addr, p.x, p.y, p.w, p.h, 0, mv, refIdx[i], d.refIdent(refIdx[i], 0))
-		d.motionCompensate(addr, p.x, p.y, p.w, p.h, mv, refIdx[i], 0, false)
+		d.motionCompensate(d.refEntry(0, refIdx[i]), p.x, p.y, p.w, p.h, mv, refIdx[i], 0)
 	}
 
 	if c.err {
@@ -1063,7 +1063,7 @@ func (d *Decoder) decodeSubPred(c *getBits, addr int32, mb *mbInfo, n neighbors,
 			mv := [2]int16{pred[0] + int16(c.se()), pred[1] + int16(c.se())}
 
 			d.storeMV(addr, x, y, p.w, p.h, 0, mv, refIdx[i], d.refIdent(refIdx[i], 0))
-			d.motionCompensate(addr, x, y, p.w, p.h, mv, refIdx[i], 0, false)
+			d.motionCompensate(d.refEntry(0, refIdx[i]), x, y, p.w, p.h, mv, refIdx[i], 0)
 		}
 	}
 

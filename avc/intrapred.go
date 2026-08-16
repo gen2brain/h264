@@ -38,16 +38,6 @@ func clip1(v, maxVal int32) int32 {
 	return v
 }
 
-func store[P pixel](dst []P, off, stride, w, h int, v *[16][16]int32, maxVal int32) {
-	for y := range h {
-		row := dst[off+y*stride:]
-
-		for x := range w {
-			row[x] = P(clip1(v[y][x], maxVal))
-		}
-	}
-}
-
 // leftAt and topAt are the reference samples of 8.3.1.2 with p[-1,-1] reached
 // through either edge.
 func (r *refSamples) leftAt(i int) int32 {
@@ -72,25 +62,28 @@ type refSamples struct {
 	corner int32
 
 	haveTop    bool
-	haveTopRt  bool
 	haveLeft   bool
 	haveCorner bool
 }
 
 func predIntra4x4[P pixel](dst []P, off, stride int, mode int, r *refSamples, maxVal int32) {
-	var p [4][4]int32
-
 	switch mode {
 	case i4Vertical:
 		for y := range 4 {
-			for x := range 4 {
-				p[y][x] = r.topAt(x)
+			o := off + y*stride
+			row := dst[o : o+4]
+
+			for x := range row {
+				row[x] = P(r.topAt(x))
 			}
 		}
 	case i4Horizontal:
 		for y := range 4 {
-			for x := range 4 {
-				p[y][x] = r.leftAt(y)
+			o := off + y*stride
+			row := dst[o : o+4]
+
+			for x := range row {
+				row[x] = P(r.leftAt(y))
 			}
 		}
 	case i4DC:
@@ -108,103 +101,117 @@ func predIntra4x4[P pixel](dst []P, off, stride int, mode int, r *refSamples, ma
 		}
 
 		for y := range 4 {
-			for x := range 4 {
-				p[y][x] = dc
+			o := off + y*stride
+			row := dst[o : o+4]
+
+			for x := range row {
+				row[x] = P(dc)
 			}
 		}
 	case i4DiagDownLeft:
 		for y := range 4 {
-			for x := range 4 {
+			o := off + y*stride
+			row := dst[o : o+4]
+
+			for x := range row {
 				if x == 3 && y == 3 {
-					p[y][x] = (r.topAt(6) + 3*r.topAt(7) + 2) >> 2
+					row[x] = P((r.topAt(6) + 3*r.topAt(7) + 2) >> 2)
 				} else {
-					p[y][x] = (r.topAt(x+y) + 2*r.topAt(x+y+1) + r.topAt(x+y+2) + 2) >> 2
+					row[x] = P((r.topAt(x+y) + 2*r.topAt(x+y+1) + r.topAt(x+y+2) + 2) >> 2)
 				}
 			}
 		}
 	case i4DiagDownRight:
 		for y := range 4 {
-			for x := range 4 {
+			o := off + y*stride
+			row := dst[o : o+4]
+
+			for x := range row {
 				switch {
 				case x > y:
-					p[y][x] = (r.topAt(x-y-2) + 2*r.topAt(x-y-1) + r.topAt(x-y) + 2) >> 2
+					row[x] = P((r.topAt(x-y-2) + 2*r.topAt(x-y-1) + r.topAt(x-y) + 2) >> 2)
 				case x < y:
-					p[y][x] = (r.leftAt(y-x-2) + 2*r.leftAt(y-x-1) + r.leftAt(y-x) + 2) >> 2
+					row[x] = P((r.leftAt(y-x-2) + 2*r.leftAt(y-x-1) + r.leftAt(y-x) + 2) >> 2)
 				default:
-					p[y][x] = (r.topAt(0) + 2*r.corner + r.leftAt(0) + 2) >> 2
+					row[x] = P((r.topAt(0) + 2*r.corner + r.leftAt(0) + 2) >> 2)
 				}
 			}
 		}
 	case i4VerticalRight:
 		for y := range 4 {
-			for x := range 4 {
+			o := off + y*stride
+			row := dst[o : o+4]
+
+			for x := range row {
 				z := 2*x - y
 
 				switch {
 				case z >= 0 && z&1 == 0:
-					p[y][x] = (r.topAt(x-(y>>1)-1) + r.topAt(x-(y>>1)) + 1) >> 1
+					row[x] = P((r.topAt(x-(y>>1)-1) + r.topAt(x-(y>>1)) + 1) >> 1)
 				case z >= 0:
-					p[y][x] = (r.topAt(x-(y>>1)-2) + 2*r.topAt(x-(y>>1)-1) + r.topAt(x-(y>>1)) + 2) >> 2
+					row[x] = P((r.topAt(x-(y>>1)-2) + 2*r.topAt(x-(y>>1)-1) + r.topAt(x-(y>>1)) + 2) >> 2)
 				case z == -1:
-					p[y][x] = (r.leftAt(0) + 2*r.corner + r.topAt(0) + 2) >> 2
+					row[x] = P((r.leftAt(0) + 2*r.corner + r.topAt(0) + 2) >> 2)
 				default:
-					p[y][x] = (r.leftAt(y-1) + 2*r.leftAt(y-2) + r.leftAt(y-3) + 2) >> 2
+					row[x] = P((r.leftAt(y-1) + 2*r.leftAt(y-2) + r.leftAt(y-3) + 2) >> 2)
 				}
 			}
 		}
 	case i4HorizontalDown:
 		for y := range 4 {
-			for x := range 4 {
+			o := off + y*stride
+			row := dst[o : o+4]
+
+			for x := range row {
 				z := 2*y - x
 
 				switch {
 				case z >= 0 && z&1 == 0:
-					p[y][x] = (r.leftAt(y-(x>>1)-1) + r.leftAt(y-(x>>1)) + 1) >> 1
+					row[x] = P((r.leftAt(y-(x>>1)-1) + r.leftAt(y-(x>>1)) + 1) >> 1)
 				case z >= 0:
-					p[y][x] = (r.leftAt(y-(x>>1)-2) + 2*r.leftAt(y-(x>>1)-1) + r.leftAt(y-(x>>1)) + 2) >> 2
+					row[x] = P((r.leftAt(y-(x>>1)-2) + 2*r.leftAt(y-(x>>1)-1) + r.leftAt(y-(x>>1)) + 2) >> 2)
 				case z == -1:
-					p[y][x] = (r.leftAt(0) + 2*r.corner + r.topAt(0) + 2) >> 2
+					row[x] = P((r.leftAt(0) + 2*r.corner + r.topAt(0) + 2) >> 2)
 				default:
-					p[y][x] = (r.topAt(x-1) + 2*r.topAt(x-2) + r.topAt(x-3) + 2) >> 2
+					row[x] = P((r.topAt(x-1) + 2*r.topAt(x-2) + r.topAt(x-3) + 2) >> 2)
 				}
 			}
 		}
 	case i4VerticalLeft:
 		for y := range 4 {
-			for x := range 4 {
+			o := off + y*stride
+			row := dst[o : o+4]
+
+			for x := range row {
 				if y&1 == 0 {
-					p[y][x] = (r.topAt(x+(y>>1)) + r.topAt(x+(y>>1)+1) + 1) >> 1
+					row[x] = P((r.topAt(x+(y>>1)) + r.topAt(x+(y>>1)+1) + 1) >> 1)
 				} else {
-					p[y][x] = (r.topAt(x+(y>>1)) + 2*r.topAt(x+(y>>1)+1) + r.topAt(x+(y>>1)+2) + 2) >> 2
+					row[x] = P((r.topAt(x+(y>>1)) + 2*r.topAt(x+(y>>1)+1) + r.topAt(x+(y>>1)+2) + 2) >> 2)
 				}
 			}
 		}
 	case i4HorizontalUp:
 		for y := range 4 {
-			for x := range 4 {
+			o := off + y*stride
+			row := dst[o : o+4]
+
+			for x := range row {
 				z := x + 2*y
 
 				switch {
 				case z < 5 && z&1 == 0:
-					p[y][x] = (r.leftAt(y+(x>>1)) + r.leftAt(y+(x>>1)+1) + 1) >> 1
+					row[x] = P((r.leftAt(y+(x>>1)) + r.leftAt(y+(x>>1)+1) + 1) >> 1)
 				case z < 5:
-					p[y][x] = (r.leftAt(y+(x>>1)) + 2*r.leftAt(y+(x>>1)+1) + r.leftAt(y+(x>>1)+2) + 2) >> 2
+					row[x] = P((r.leftAt(y+(x>>1)) + 2*r.leftAt(y+(x>>1)+1) + r.leftAt(y+(x>>1)+2) + 2) >> 2)
 				case z == 5:
-					p[y][x] = (r.leftAt(2) + 3*r.leftAt(3) + 2) >> 2
+					row[x] = P((r.leftAt(2) + 3*r.leftAt(3) + 2) >> 2)
 				default:
-					p[y][x] = r.leftAt(3)
+					row[x] = P(r.leftAt(3))
 				}
 			}
 		}
 	}
 
-	for y := range 4 {
-		row := dst[off+y*stride:]
-
-		for x := range 4 {
-			row[x] = P(clip1(p[y][x], maxVal))
-		}
-	}
 }
 
 func filterIntra8x8(r *refSamples) refSamples {
@@ -255,19 +262,23 @@ func filterIntra8x8(r *refSamples) refSamples {
 
 func predIntra8x8[P pixel](dst []P, off, stride int, mode int, raw *refSamples, maxVal int32) {
 	r := filterIntra8x8(raw)
-	var p [8][8]int32
-
 	switch mode {
 	case i4Vertical:
 		for y := range 8 {
-			for x := range 8 {
-				p[y][x] = r.topAt(x)
+			o := off + y*stride
+			row := dst[o : o+8]
+
+			for x := range row {
+				row[x] = P(r.topAt(x))
 			}
 		}
 	case i4Horizontal:
 		for y := range 8 {
-			for x := range 8 {
-				p[y][x] = r.leftAt(y)
+			o := off + y*stride
+			row := dst[o : o+8]
+
+			for x := range row {
+				row[x] = P(r.leftAt(y))
 			}
 		}
 	case i4DC:
@@ -297,119 +308,139 @@ func predIntra8x8[P pixel](dst []P, off, stride int, mode int, raw *refSamples, 
 		}
 
 		for y := range 8 {
-			for x := range 8 {
-				p[y][x] = dc
+			o := off + y*stride
+			row := dst[o : o+8]
+
+			for x := range row {
+				row[x] = P(dc)
 			}
 		}
 	case i4DiagDownLeft:
 		for y := range 8 {
-			for x := range 8 {
+			o := off + y*stride
+			row := dst[o : o+8]
+
+			for x := range row {
 				if x == 7 && y == 7 {
-					p[y][x] = (r.topAt(14) + 3*r.topAt(15) + 2) >> 2
+					row[x] = P((r.topAt(14) + 3*r.topAt(15) + 2) >> 2)
 				} else {
-					p[y][x] = (r.topAt(x+y) + 2*r.topAt(x+y+1) + r.topAt(x+y+2) + 2) >> 2
+					row[x] = P((r.topAt(x+y) + 2*r.topAt(x+y+1) + r.topAt(x+y+2) + 2) >> 2)
 				}
 			}
 		}
 	case i4DiagDownRight:
 		for y := range 8 {
-			for x := range 8 {
+			o := off + y*stride
+			row := dst[o : o+8]
+
+			for x := range row {
 				switch {
 				case x > y:
-					p[y][x] = (r.topAt(x-y-2) + 2*r.topAt(x-y-1) + r.topAt(x-y) + 2) >> 2
+					row[x] = P((r.topAt(x-y-2) + 2*r.topAt(x-y-1) + r.topAt(x-y) + 2) >> 2)
 				case x < y:
-					p[y][x] = (r.leftAt(y-x-2) + 2*r.leftAt(y-x-1) + r.leftAt(y-x) + 2) >> 2
+					row[x] = P((r.leftAt(y-x-2) + 2*r.leftAt(y-x-1) + r.leftAt(y-x) + 2) >> 2)
 				default:
-					p[y][x] = (r.topAt(0) + 2*r.corner + r.leftAt(0) + 2) >> 2
+					row[x] = P((r.topAt(0) + 2*r.corner + r.leftAt(0) + 2) >> 2)
 				}
 			}
 		}
 	case i4VerticalRight:
 		for y := range 8 {
-			for x := range 8 {
+			o := off + y*stride
+			row := dst[o : o+8]
+
+			for x := range row {
 				z := 2*x - y
 
 				switch {
 				case z >= 0 && z&1 == 0:
-					p[y][x] = (r.topAt(x-(y>>1)-1) + r.topAt(x-(y>>1)) + 1) >> 1
+					row[x] = P((r.topAt(x-(y>>1)-1) + r.topAt(x-(y>>1)) + 1) >> 1)
 				case z >= 0:
-					p[y][x] = (r.topAt(x-(y>>1)-2) + 2*r.topAt(x-(y>>1)-1) + r.topAt(x-(y>>1)) + 2) >> 2
+					row[x] = P((r.topAt(x-(y>>1)-2) + 2*r.topAt(x-(y>>1)-1) + r.topAt(x-(y>>1)) + 2) >> 2)
 				case z == -1:
-					p[y][x] = (r.leftAt(0) + 2*r.corner + r.topAt(0) + 2) >> 2
+					row[x] = P((r.leftAt(0) + 2*r.corner + r.topAt(0) + 2) >> 2)
 				default:
-					p[y][x] = (r.leftAt(y-2*x-1) + 2*r.leftAt(y-2*x-2) + r.leftAt(y-2*x-3) + 2) >> 2
+					row[x] = P((r.leftAt(y-2*x-1) + 2*r.leftAt(y-2*x-2) + r.leftAt(y-2*x-3) + 2) >> 2)
 				}
 			}
 		}
 	case i4HorizontalDown:
 		for y := range 8 {
-			for x := range 8 {
+			o := off + y*stride
+			row := dst[o : o+8]
+
+			for x := range row {
 				z := 2*y - x
 
 				switch {
 				case z >= 0 && z&1 == 0:
-					p[y][x] = (r.leftAt(y-(x>>1)-1) + r.leftAt(y-(x>>1)) + 1) >> 1
+					row[x] = P((r.leftAt(y-(x>>1)-1) + r.leftAt(y-(x>>1)) + 1) >> 1)
 				case z >= 0:
-					p[y][x] = (r.leftAt(y-(x>>1)-2) + 2*r.leftAt(y-(x>>1)-1) + r.leftAt(y-(x>>1)) + 2) >> 2
+					row[x] = P((r.leftAt(y-(x>>1)-2) + 2*r.leftAt(y-(x>>1)-1) + r.leftAt(y-(x>>1)) + 2) >> 2)
 				case z == -1:
-					p[y][x] = (r.leftAt(0) + 2*r.corner + r.topAt(0) + 2) >> 2
+					row[x] = P((r.leftAt(0) + 2*r.corner + r.topAt(0) + 2) >> 2)
 				default:
-					p[y][x] = (r.topAt(x-2*y-1) + 2*r.topAt(x-2*y-2) + r.topAt(x-2*y-3) + 2) >> 2
+					row[x] = P((r.topAt(x-2*y-1) + 2*r.topAt(x-2*y-2) + r.topAt(x-2*y-3) + 2) >> 2)
 				}
 			}
 		}
 	case i4VerticalLeft:
 		for y := range 8 {
-			for x := range 8 {
+			o := off + y*stride
+			row := dst[o : o+8]
+
+			for x := range row {
 				if y&1 == 0 {
-					p[y][x] = (r.topAt(x+(y>>1)) + r.topAt(x+(y>>1)+1) + 1) >> 1
+					row[x] = P((r.topAt(x+(y>>1)) + r.topAt(x+(y>>1)+1) + 1) >> 1)
 				} else {
-					p[y][x] = (r.topAt(x+(y>>1)) + 2*r.topAt(x+(y>>1)+1) + r.topAt(x+(y>>1)+2) + 2) >> 2
+					row[x] = P((r.topAt(x+(y>>1)) + 2*r.topAt(x+(y>>1)+1) + r.topAt(x+(y>>1)+2) + 2) >> 2)
 				}
 			}
 		}
 	case i4HorizontalUp:
 		for y := range 8 {
-			for x := range 8 {
+			o := off + y*stride
+			row := dst[o : o+8]
+
+			for x := range row {
 				z := x + 2*y
 
 				switch {
 				case z < 13 && z&1 == 0:
-					p[y][x] = (r.leftAt(y+(x>>1)) + r.leftAt(y+(x>>1)+1) + 1) >> 1
+					row[x] = P((r.leftAt(y+(x>>1)) + r.leftAt(y+(x>>1)+1) + 1) >> 1)
 				case z < 13:
-					p[y][x] = (r.leftAt(y+(x>>1)) + 2*r.leftAt(y+(x>>1)+1) + r.leftAt(y+(x>>1)+2) + 2) >> 2
+					row[x] = P((r.leftAt(y+(x>>1)) + 2*r.leftAt(y+(x>>1)+1) + r.leftAt(y+(x>>1)+2) + 2) >> 2)
 				case z == 13:
-					p[y][x] = (r.leftAt(6) + 3*r.leftAt(7) + 2) >> 2
+					row[x] = P((r.leftAt(6) + 3*r.leftAt(7) + 2) >> 2)
 				default:
-					p[y][x] = r.leftAt(7)
+					row[x] = P(r.leftAt(7))
 				}
 			}
 		}
 	}
 
-	for y := range 8 {
-		row := dst[off+y*stride:]
-
-		for x := range 8 {
-			row[x] = P(clip1(p[y][x], maxVal))
-		}
-	}
 }
 
 func predIntra16x16[P pixel](dst []P, off, stride int, mode int, r *refSamples, maxVal int32) {
-	var p [16][16]int32
-
 	switch mode {
 	case i16Vertical:
 		for y := range 16 {
-			for x := range 16 {
-				p[y][x] = r.topAt(x)
+			o := off + y*stride
+			row := dst[o : o+16]
+
+			for x := range row {
+				row[x] = P(r.topAt(x))
 			}
 		}
 	case i16Horizontal:
 		for y := range 16 {
-			for x := range 16 {
-				p[y][x] = r.leftAt(y)
+			v := P(r.leftAt(y))
+
+			o := off + y*stride
+			row := dst[o : o+16]
+
+			for x := range row {
+				row[x] = v
 			}
 		}
 	case i16DC:
@@ -438,9 +469,14 @@ func predIntra16x16[P pixel](dst []P, off, stride int, mode int, r *refSamples, 
 			dc = (maxVal + 1) >> 1
 		}
 
+		v := P(dc)
+
 		for y := range 16 {
-			for x := range 16 {
-				p[y][x] = dc
+			o := off + y*stride
+			row := dst[o : o+16]
+
+			for x := range row {
+				row[x] = v
 			}
 		}
 	case i16Plane:
@@ -456,17 +492,14 @@ func predIntra16x16[P pixel](dst []P, off, stride int, mode int, r *refSamples, 
 		cc := (5*v + 32) >> 6
 
 		for y := range 16 {
-			for x := range 16 {
-				p[y][x] = (a + b*int32(x-7) + cc*int32(y-7) + 16) >> 5
+			o := off + y*stride
+			row := dst[o : o+16]
+
+			base := a + cc*int32(y-7) + 16
+
+			for x := range row {
+				row[x] = P(clip1((base+b*int32(x-7))>>5, maxVal))
 			}
-		}
-	}
-
-	for y := range 16 {
-		row := dst[off+y*stride:]
-
-		for x := range 16 {
-			row[x] = P(clip1(p[y][x], maxVal))
 		}
 	}
 }
@@ -474,9 +507,6 @@ func predIntra16x16[P pixel](dst []P, off, stride int, mode int, r *refSamples, 
 func predIntraChroma[P pixel](dst []P, off, stride int, mode int, r *refSamples,
 	w, h int, chromaArrayType uint32, maxVal int32,
 ) {
-	// 16x16 is the largest chroma macroblock, at 4:4:4.
-	var p [16][16]int32
-
 	switch mode {
 	case chromaDC:
 		for y0 := 0; y0 < h; y0 += 4 {
@@ -511,23 +541,36 @@ func predIntraChroma[P pixel](dst []P, off, stride int, mode int, r *refSamples,
 					dc = (maxVal + 1) >> 1
 				}
 
+				v := P(dc)
+
 				for y := y0; y < y0+4; y++ {
-					for x := x0; x < x0+4; x++ {
-						p[y][x] = dc
+					o := off + y*stride + x0
+					row := dst[o : o+4]
+
+					for x := range row {
+						row[x] = v
 					}
 				}
 			}
 		}
 	case chromaHorizontal:
 		for y := range h {
-			for x := range w {
-				p[y][x] = r.leftAt(y)
+			v := P(r.leftAt(y))
+
+			o := off + y*stride
+			row := dst[o : o+w]
+
+			for x := range row {
+				row[x] = v
 			}
 		}
 	case chromaVertical:
 		for y := range h {
-			for x := range w {
-				p[y][x] = r.topAt(x)
+			o := off + y*stride
+			row := dst[o : o+w]
+
+			for x := range row {
+				row[x] = P(r.topAt(x))
 			}
 		}
 	case chromaPlane:
@@ -566,11 +609,14 @@ func predIntraChroma[P pixel](dst []P, off, stride int, mode int, r *refSamples,
 		cc := (cm*vv + 32) >> 6
 
 		for y := range h {
-			for x := range w {
-				p[y][x] = (a + b*int32(x-3-xCF) + cc*int32(y-3-yCF) + 16) >> 5
+			o := off + y*stride
+			row := dst[o : o+w]
+
+			base := a + cc*int32(y-3-yCF) + 16
+
+			for x := range row {
+				row[x] = P(clip1((base+b*int32(x-3-xCF))>>5, maxVal))
 			}
 		}
 	}
-
-	store(dst, off, stride, w, h, &p, maxVal)
 }

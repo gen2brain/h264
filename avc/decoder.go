@@ -181,10 +181,12 @@ type Decoder struct {
 	mbaff    bool
 	curField bool
 	mbParity int
-	lay      mbLayout
-	mbs      []mbInfo
-	mvs      []mvInfo
-	mvd      []int16
+
+	mbCol, mbRow int32
+	lay          mbLayout
+	mbs          []mbInfo
+	mvs          []mvInfo
+	mvd          []int16
 
 	prevQpDelta bool
 
@@ -228,6 +230,8 @@ type Decoder struct {
 	weightL1    []predWeight
 	lumaDenom   uint32
 	chromaDenom uint32
+
+	implicit [3][32][32]int16
 
 	reorder []*Picture
 
@@ -478,6 +482,10 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 		d.weightL1 = h.WeightL1
 		d.lumaDenom = h.LumaLog2WeightDenom
 		d.chromaDenom = h.ChromaLog2WeightDenom
+
+		if d.bipredIDC == 2 {
+			d.implicit = [3][32][32]int16{}
+		}
 	}
 
 	d.sliceID = uint16(len(d.slices))
