@@ -125,6 +125,11 @@ func (d *Decoder) availableIn(n *neighbors, cur, a int32) int32 {
 	return a
 }
 
+// wrap reduces a neighbouring coordinate into its macroblock.
+func wrap(v, n int) int {
+	return (v + n) & (n - 1)
+}
+
 // loc is 6.4.12 for a location relative to the current macroblock.
 func (d *Decoder) loc(n *neighbors, xN, yN, maxW, maxH int) (mbAddr int32, xW, yW int) {
 	if n.mbaff {
@@ -150,7 +155,7 @@ func (d *Decoder) loc(n *neighbors, xN, yN, maxW, maxH int) (mbAddr int32, xW, y
 		return mbUnavailable, 0, 0
 	}
 
-	return mbAddr, (xN + maxW) % maxW, (yN + maxH) % maxH
+	return mbAddr, wrap(xN, maxW), wrap(yN, maxH)
 }
 
 func (d *Decoder) pairField(pair int32) bool {
@@ -163,7 +168,7 @@ func (d *Decoder) locResolve(n *neighbors, mb int32, xN, yM, maxW, maxH int) (in
 		return mbUnavailable, 0, 0
 	}
 
-	return mb, (xN + maxW) % maxW, (yM + maxH) % maxH
+	return mb, wrap(xN, maxW), wrap(yM, maxH)
 }
 
 // locMbaff is Table 6-4.
@@ -215,7 +220,12 @@ func (d *Decoder) locMbaff(n *neighbors, xN, yN, maxW, maxH int) (int32, int, in
 		return d.locResolve(n, pair+int32(row&1), xN, row>>1, maxW, maxH)
 	}
 
-	return d.locResolve(n, pair+int32(row/maxH), xN, row%maxH, maxW, maxH)
+	var lower int32
+	if row >= maxH {
+		lower = 1
+	}
+
+	return d.locResolve(n, pair+lower, xN, row&(maxH-1), maxW, maxH)
 }
 
 // lumaBlockNeighbor is 6.4.11.4.
