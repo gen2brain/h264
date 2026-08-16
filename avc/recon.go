@@ -2,9 +2,8 @@ package avc
 
 // mbLayout is where a macroblock's samples sit.
 type mbLayout struct {
-	pic    *Picture
-	x, y   int
-	cx, cy int
+	pic  *Picture
+	x, y int
 }
 
 func (d *Decoder) startMB(addr int32) {
@@ -23,7 +22,7 @@ func (d *Decoder) layout(addr int32) mbLayout {
 	w := d.mbWidth
 
 	if !d.mbaff {
-		return d.chromaLayout(mbLayout{pic: d.cur, x: int(addr%w) * 16, y: int(addr/w) * 16})
+		return mbLayout{pic: d.cur, x: int(addr%w) * 16, y: int(addr/w) * 16}
 	}
 
 	pair := addr / 2
@@ -31,18 +30,15 @@ func (d *Decoder) layout(addr int32) mbLayout {
 	parity := int(addr % 2)
 
 	if d.mbs[addr].field {
-		return d.chromaLayout(mbLayout{pic: d.cur.field(parity), x: col * 16, y: row * 16})
+		return mbLayout{pic: d.cur.field(parity), x: col * 16, y: row * 16}
 	}
 
-	return d.chromaLayout(mbLayout{pic: d.cur, x: col * 16, y: row*32 + parity*16})
+	return mbLayout{pic: d.cur, x: col * 16, y: row*32 + parity*16}
 }
 
-func (d *Decoder) chromaLayout(l mbLayout) mbLayout {
-	if d.chromaArrayType != 0 {
-		l.cx, l.cy = l.x/d.subWidthC, l.y/d.subHeightC
-	}
-
-	return l
+// chromaOrigin is the macroblock's top-left chroma sample.
+func (d *Decoder) chromaOrigin(l mbLayout) (int, int) {
+	return l.x >> d.subWShift, l.y >> d.subHShift
 }
 
 // intraAvailable is the sample availability of 8.3.1.2.
@@ -87,7 +83,9 @@ func (d *Decoder) chromaAt(n *neighbors, xN, yN, comp, w, h int) int32 {
 		plane = l.pic.Cr
 	}
 
-	return int32(plane[(l.cy+yW)*l.pic.StrideC+l.cx+xW])
+	cx, cy := d.chromaOrigin(l)
+
+	return int32(plane[(cy+yW)*l.pic.StrideC+cx+xW])
 }
 
 func (d *Decoder) lumaRun(n *neighbors, xN, yN, count int, vertical bool, out []int32) {
@@ -142,7 +140,9 @@ func (d *Decoder) chromaRun(n *neighbors, xN, yN, count, comp, w, h int, vertica
 		plane = p.Cr
 	}
 
-	off := (l.cy+yW)*p.StrideC + l.cx + xW
+	cx, cy := d.chromaOrigin(l)
+
+	off := (cy+yW)*p.StrideC + cx + xW
 
 	step := 1
 	if vertical {
@@ -338,7 +338,7 @@ func (d *Decoder) reconChroma(n *neighbors, lay mbLayout, mb *mbInfo, res *mbRes
 	}
 
 	w, h := d.mbWidthC, d.mbHeightC
-	cx, cy := lay.cx, lay.cy
+	cx, cy := d.chromaOrigin(lay)
 
 	pps := d.activePPS
 
@@ -483,16 +483,12 @@ func (d *Decoder) predictChroma(r refPic, dst []uint8, off, stride, x, y, w, h i
 
 	// 8.4.1.4 leaves the vector in luma units, so a vertically unsubsampled
 	// chroma plane reads it at quarter-sample precision, not eighth.
-	shift := 1 + d.subHeightC
-	frac := 4*d.subHeightC - 1
-	step := 8 / (4 * d.subHeightC)
+	sx := px>>d.subWShift + int(mv[0]>>3)
+	sy := py>>d.subHShift + int(mvy>>d.mvShiftC)
 
-	sx := px/d.subWidthC + int(mv[0]>>3)
-	sy := py/d.subHeightC + int(mvy>>shift)
+	fx, fy := int(mv[0]&7), int(mvy&d.mvFracC)*d.mvStepC
 
-	fx, fy := int(mv[0]&7), int(mvy&int16(frac))*step
-
-	cw, ch := w/d.subWidthC, h/d.subHeightC
+	cw, ch := w>>d.subWShift, h>>d.subHShift
 
 	predChroma(dst, off, stride, src, ref.StrideC, ref.WidthC, ref.HeightC,
 		sx, sy, fx, fy, cw, ch)
@@ -553,8 +549,8 @@ func (d *Decoder) motionCompensate(r refPic, x, y, w, h int, mv [2]int16, refIdx
 		return
 	}
 
-	cw, ch := w/d.subWidthC, h/d.subHeightC
-	cxp, cyp := px/d.subWidthC, py/d.subHeightC
+	cw, ch := w>>d.subWShift, h>>d.subHShift
+	cxp, cyp := px>>d.subWShift, py>>d.subHShift
 
 	for comp := range 2 {
 		dst := cur.Cb
@@ -605,15 +601,15 @@ func (d *Decoder) copyPart(r refPic, x, y, w, h int, mv [2]int16) bool {
 			mvy += d.chromaFieldOffset(r)
 		}
 
-		if mv[0]&7 != 0 || mvy&int16(4*d.subHeightC-1) != 0 {
+		if mv[0]&7 != 0 || mvy&d.mvFracC != 0 {
 			return false
 		}
 
-		cw, ch := w/d.subWidthC, h/d.subHeightC
-		cpx, cpy := px/d.subWidthC, py/d.subHeightC
+		cw, ch := w>>d.subWShift, h>>d.subHShift
+		cpx, cpy := px>>d.subWShift, py>>d.subHShift
 
 		csx := cpx + int(mv[0]>>3)
-		csy := cpy + int(mvy>>(1+d.subHeightC))
+		csy := cpy + int(mvy>>d.mvShiftC)
 
 		if !mcInterior(csx, csy, cw, ch, ref.WidthC, ref.HeightC) {
 			return false
@@ -694,7 +690,7 @@ func (d *Decoder) reconChromaResidual(addr int32, mb *mbInfo, res *mbResidual, p
 		return
 	}
 
-	cx, cy := d.lay.cx, d.lay.cy
+	cx, cy := d.chromaOrigin(d.lay)
 	pps := d.activePPS
 
 	for comp := range 2 {

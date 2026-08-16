@@ -175,6 +175,11 @@ type Decoder struct {
 
 	chromaArrayType       uint32
 	subWidthC, subHeightC int
+	subWShift, subHShift  uint
+	chromaDCShift         uint
+	mvShiftC              uint
+	mvFracC               int16
+	mvStepC               int
 	mbWidthC, mbHeightC   int
 	chromaBlocks          int
 
@@ -342,8 +347,13 @@ func (d *Decoder) activate(s *SPS, p *PPS) error {
 	d.activeSPS, d.activePPS = s, p
 	d.chromaArrayType = s.ChromaArrayType()
 	d.subWidthC, d.subHeightC = int(s.SubWidthC()), int(s.SubHeightC())
+	d.subWShift, d.subHShift = uint(d.subWidthC-1), uint(d.subHeightC-1)
+	d.mvShiftC = uint(1 + d.subHeightC)
+	d.mvFracC = int16(4*d.subHeightC - 1)
+	d.mvStepC = 8 / (4 * d.subHeightC)
 	d.mbWidthC, d.mbHeightC = int(s.MbWidthC()), int(s.MbHeightC())
 	d.chromaBlocks = d.mbWidthC * d.mbHeightC / 16
+	d.chromaDCShift = 2 - (d.subWShift + d.subHShift)
 	d.mbWidth = int32(w)
 	d.frameMbHeight = int32(h)
 

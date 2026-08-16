@@ -447,8 +447,11 @@ func (d *Decoder) chromaLine(pl mbLayout, px, py int, ql mbLayout, qx, qy, comp 
 		pStep, qStep = -pl.pic.StrideC, ql.pic.StrideC
 	}
 
-	pOff := (pl.cy+py)*pl.pic.StrideC + pl.cx + px
-	qOff := (ql.cy+qy)*ql.pic.StrideC + ql.cx + qx
+	pcx, pcy := d.chromaOrigin(pl)
+	qcx, qcy := d.chromaOrigin(ql)
+
+	pOff := (pcy+py)*pl.pic.StrideC + pcx + px
+	qOff := (qcy+qy)*ql.pic.StrideC + qcx + qx
 
 	filterChroma(pPlane, pOff, pStep, qPlane, qOff, qStep, bS, e)
 }
@@ -510,16 +513,17 @@ func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, e *[2]edgeP
 	}
 
 	base := lay.y*p.StrideY + lay.x
-	cbase := lay.cy*p.StrideC + lay.cx
+	lcx, lcy := d.chromaOrigin(lay)
+	cbase := lcy*p.StrideC + lcx
 
-	sub := d.subWidthC
+	shift := d.subWShift
 	if !vertical {
-		sub = d.subHeightC
+		shift = d.subHShift
 	}
 
 	for edge := 4; edge <= 12; edge += 4 {
 		luma := !mb.trans8x8 || edge == 8
-		chromaEdge := chroma && edge%(4*sub) == 0
+		chromaEdge := chroma && edge&(4<<shift-1) == 0
 
 		if !luma && !chromaEdge {
 			continue
@@ -556,9 +560,9 @@ func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, e *[2]edgeP
 			continue
 		}
 
-		co := cbase + edge/sub
+		co := cbase + edge>>shift
 		if !vertical {
-			co = cbase + edge/sub*p.StrideC
+			co = cbase + (edge>>shift)*p.StrideC
 		}
 
 		for comp := range 2 {
@@ -577,7 +581,7 @@ func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, e *[2]edgeP
 func (d *Decoder) filterChromaMbEdge(pix []uint8, off, pStep, step int, bs *[4]int32,
 	e *edgeParams, vertical bool,
 ) {
-	if !vertical || d.subHeightC == 2 {
+	if !vertical || d.subHShift != 0 {
 		filterChromaEdge(pix, off, pStep, step, bs, e)
 
 		return
@@ -618,8 +622,11 @@ func (d *Decoder) deblockLeftEdge(addr int32, mb *mbInfo, lay mbLayout, n *neigh
 	qBase := lay.y*q.StrideY + lay.x
 	pBase := pLay.y*pp.StrideY + pLay.x + 15
 
-	qc := lay.cy*q.StrideC + lay.cx
-	pc := pLay.cy*pp.StrideC + pLay.cx + d.mbWidthC - 1
+	qcx, qcy := d.chromaOrigin(lay)
+	pcx, pcy := d.chromaOrigin(pLay)
+
+	qc := qcy*q.StrideC + qcx
+	pc := pcy*pp.StrideC + pcx + d.mbWidthC - 1
 
 	var bs [4]int32
 
@@ -665,8 +672,11 @@ func (d *Decoder) deblockLeftLines(bs *[4]int32, pLay, qLay mbLayout, e *[2]edge
 	pBase := pLay.y*pp.StrideY + pLay.x + 15
 	qBase := qLay.y*q.StrideY + qLay.x
 
-	pc := pLay.cy*pp.StrideC + pLay.cx + d.mbWidthC - 1
-	qc := qLay.cy*q.StrideC + qLay.cx
+	pcx, pcy := d.chromaOrigin(pLay)
+	qcx, qcy := d.chromaOrigin(qLay)
+
+	pc := pcy*pp.StrideC + pcx + d.mbWidthC - 1
+	qc := qcy*q.StrideC + qcx
 
 	for g, bS := range bs {
 		if bS == 0 {
@@ -688,7 +698,7 @@ func (d *Decoder) deblockLeftLines(bs *[4]int32, pLay, qLay mbLayout, e *[2]edge
 				pl, ql = pp.Cr, q.Cr
 			}
 
-			lines := d.mbHeightC / 4
+			lines := 4 >> d.subHShift
 
 			for k := range lines {
 				y := lines*g + k
@@ -730,8 +740,8 @@ func (d *Decoder) deblockLeftSplit(addr int32, mb *mbInfo, lay mbLayout, n *neig
 				continue
 			}
 
-			bS := d.boundaryStrength(a, addr, &d.mbs[a], mb, blk4x4Idx[yW*d.subHeightC/4][3],
-				blk4x4Idx[i*d.subHeightC/4][0], true, true)
+			bS := d.boundaryStrength(a, addr, &d.mbs[a], mb, blk4x4Idx[yW>>(2-d.subHShift)][3],
+				blk4x4Idx[i>>(2-d.subHShift)][0], true, true)
 			if bS == 0 {
 				continue
 			}
@@ -755,7 +765,7 @@ func (d *Decoder) deblockTopEdge(addr int32, mb *mbInfo, lay mbLayout, n *neighb
 			}
 
 			pLay := d.layout(a)
-			qLay := d.chromaLayout(mbLayout{pic: d.cur.field(k), x: lay.x, y: lay.y / 2})
+			qLay := mbLayout{pic: d.cur.field(k), x: lay.x, y: lay.y / 2}
 
 			d.deblockAgainst(addr, mb, a, pLay, qLay, sp, chroma)
 		}
@@ -772,7 +782,7 @@ func (d *Decoder) deblockTopEdge(addr int32, mb *mbInfo, lay mbLayout, n *neighb
 
 	// A field macroblock filters its top edge in field lines.
 	if d.mbaff && mb.field {
-		pLay = d.chromaLayout(mbLayout{pic: d.cur.field(int(addr % 2)), x: lay.x, y: lay.y - 16})
+		pLay = mbLayout{pic: d.cur.field(int(addr % 2)), x: lay.x, y: lay.y - 16}
 	}
 
 	d.deblockAgainst(addr, mb, a, pLay, lay, sp, chroma)
@@ -792,8 +802,11 @@ func (d *Decoder) deblockAgainst(addr int32, mb *mbInfo, pAddr int32, pLay, qLay
 	pBase := (pLay.y+15)*pp.StrideY + pLay.x
 	qBase := qLay.y*q.StrideY + qLay.x
 
-	pc := (pLay.cy+d.mbHeightC-1)*pp.StrideC + pLay.cx
-	qc := qLay.cy*q.StrideC + qLay.cx
+	pcx, pcy := d.chromaOrigin(pLay)
+	qcx, qcy := d.chromaOrigin(qLay)
+
+	pc := (pcy+d.mbHeightC-1)*pp.StrideC + pcx
+	qc := qcy*q.StrideC + qcx
 
 	var bs [4]int32
 

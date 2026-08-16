@@ -608,7 +608,7 @@ func (d *Decoder) decodePCMCABAC(ca *cabac, addr int32, mb *mbInfo, qpY *int32) 
 	}
 
 	if p.WidthC != 0 {
-		cx, cy := d.lay.cx, d.lay.cy
+		cx, cy := d.chromaOrigin(d.lay)
 
 		for _, plane := range [][]uint8{p.Cb, p.Cr} {
 			for y := range d.mbHeightC {
@@ -1023,7 +1023,7 @@ func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCo
 			sigInc = int(sigCoeffOffset8x8[d.mbField][i])
 			lastInc = int(lastCoeffOffset8x8[i])
 		case 3:
-			sigInc = min(i/(d.chromaBlocks/4), 2)
+			sigInc = min(i>>d.chromaDCShift, 2)
 			lastInc = sigInc
 		default:
 			sigInc, lastInc = i, i

@@ -760,7 +760,7 @@ func (d *Decoder) decodePCM(c *getBits, addr int32, mb *mbInfo, qpY *int32) erro
 	}
 
 	wc, hc := d.mbWidthC, d.mbHeightC
-	cx, cy := d.lay.cx, d.lay.cy
+	cx, cy := d.chromaOrigin(d.lay)
 
 	for _, plane := range [][]uint8{p.Cb, p.Cr} {
 		for y := range hc {
