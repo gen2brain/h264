@@ -1066,7 +1066,12 @@ func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCo
 
 	sig := &d.sig
 
-	numCoeff := ca.significance(sig, sigBase, lastBase, sigTab, lastTab, maxCoeff)
+	var numCoeff int
+	if significanceAsm != nil {
+		numCoeff = significanceAsm(ca, sig, sigBase, lastBase, sigTab, lastTab, maxCoeff)
+	} else {
+		numCoeff = ca.significance(sig, sigBase, lastBase, sigTab, lastTab, maxCoeff)
+	}
 
 	absBase := int(coeffAbsLevelOffset[cat])
 

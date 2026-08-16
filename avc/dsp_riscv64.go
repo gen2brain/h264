@@ -44,7 +44,13 @@ func mcLinear8RVV(dst *uint8, dstStride int, src *uint8, srcStride, step, w, h, 
 //go:noescape
 func combineAvg8RVV(dst *uint8, dstStride int, a, b *uint8, w, h int)
 
+//go:noescape
+func significanceRISCV64(c *cabac, sig *[64]uint8, sigBase, lastBase int,
+	sigTab, lastTab *[63]uint8, maxCoeff int) int
+
 func dspInit() {
+	significanceAsm = significanceRISCV64
+
 	mcCopy8Asm = func(dst []uint8, dstStride int, src []uint8, srcStride, w, h int) {
 		mcCopy8RVV(&dst[0], dstStride, &src[0], srcStride, w, h)
 	}

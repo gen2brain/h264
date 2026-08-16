@@ -330,6 +330,139 @@ func TestCABACLayout(t *testing.T) {
 	}
 }
 
+// sigBlock is one significance map, as the category that carries it.
+type sigBlock struct {
+	cat      int
+	field    int
+	maxCoeff int
+	sigTab   *[63]uint8
+	lastTab  *[63]uint8
+}
+
+func sigBlocks() []sigBlock {
+	var blocks []sigBlock
+
+	for field := range 2 {
+		blocks = append(blocks,
+			sigBlock{0, field, 16, &coeffInc, &coeffInc},
+			sigBlock{1, field, 15, &coeffInc, &coeffInc},
+			sigBlock{2, field, 16, &coeffInc, &coeffInc},
+			sigBlock{3, field, 4, &chromaDCInc[0], &chromaDCInc[0]},
+			sigBlock{3, field, 8, &chromaDCInc[1], &chromaDCInc[1]},
+			sigBlock{4, field, 15, &coeffInc, &coeffInc},
+			sigBlock{5, field, 64, &sigCoeffOffset8x8[field], &lastCoeffOffset8x8},
+		)
+	}
+
+	return blocks
+}
+
+// encodeSignificance writes the bins 9.3.2.3 reads for the given map.
+func encodeSignificance(e *cabacEncoder, b sigBlock, sig []uint8, numCoeff int) {
+	sigBase := int(sigCoeffOffset[b.field][b.cat])
+	lastBase := int(lastCoeffOffset[b.field][b.cat])
+
+	for i := 0; i < numCoeff-1; i++ {
+		e.decision(sigBase+int(b.sigTab[i]), uint32(sig[i]))
+
+		if sig[i] != 0 {
+			e.decision(lastBase+int(b.lastTab[i]), 0)
+		}
+	}
+
+	if numCoeff < b.maxCoeff {
+		e.decision(sigBase+int(b.sigTab[numCoeff-1]), 1)
+		e.decision(lastBase+int(b.lastTab[numCoeff-1]), 1)
+	}
+}
+
+func TestSignificanceASM(t *testing.T) {
+	if significanceAsm == nil {
+		t.Skip("built without assembly")
+	}
+
+	r := rand.New(rand.NewPCG(17, 23))
+
+	for _, b := range sigBlocks() {
+		for _, qp := range []int32{0, 12, 26, 39, 51} {
+			for range 64 {
+				var (
+					sig      [64]uint8
+					numCoeff = 1 + r.IntN(b.maxCoeff)
+				)
+
+				for i := range numCoeff - 1 {
+					sig[i] = uint8(r.IntN(2))
+				}
+
+				sig[numCoeff-1] = 1
+
+				var e cabacEncoder
+
+				e.initContexts(0, qp)
+				e.init()
+				encodeSignificance(&e, b, sig[:], numCoeff)
+				e.terminate(1)
+
+				for _, n := range []int{len(e.buf), len(e.buf) / 2, 2, 1, 0} {
+					if n > len(e.buf) {
+						continue
+					}
+
+					checkSignificance(t, b, qp, e.buf[:n])
+				}
+			}
+		}
+	}
+}
+
+func checkSignificance(t *testing.T, b sigBlock, qp int32, data []byte) {
+	t.Helper()
+
+	sigBase := int(sigCoeffOffset[b.field][b.cat])
+	lastBase := int(lastCoeffOffset[b.field][b.cat])
+
+	var start cabac
+
+	start.initContexts(0, qp)
+	start.init(data)
+
+	var (
+		want, got cabac
+		wantSig   [64]uint8
+		gotSig    [64]uint8
+	)
+
+	want = start
+	got = start
+
+	wantN := want.significance(&wantSig, sigBase, lastBase, b.sigTab, b.lastTab, b.maxCoeff)
+	gotN := significanceAsm(&got, &gotSig, sigBase, lastBase, b.sigTab, b.lastTab, b.maxCoeff)
+
+	at := func(format string, args ...any) {
+		t.Helper()
+		t.Fatalf("cat %d field %d qp %d over %d bytes: "+format,
+			append([]any{b.cat, b.field, qp, len(data)}, args...)...)
+	}
+
+	switch {
+	case gotN != wantN:
+		at("numCoeff %d, want %d", gotN, wantN)
+	case gotSig != wantSig:
+		at("map %v, want %v", gotSig, wantSig)
+	case got.codIRange != want.codIRange:
+		at("codIRange %d, want %d", got.codIRange, want.codIRange)
+	case got.codIOffset != want.codIOffset:
+		at("codIOffset %d, want %d", got.codIOffset, want.codIOffset)
+	case got.pos != want.pos:
+		at("pos %d, want %d", got.pos, want.pos)
+	case got.err != want.err:
+		at("err %v, want %v", got.err, want.err)
+	case got.state != want.state:
+		at("context states differ")
+	}
+}
+
 func TestInitStateClipsQP(t *testing.T) {
 	var lo, hi, at0, at51 cabac
 

@@ -29,6 +29,11 @@ var (
 // and the offsets zero, over two packed predictions.
 var combineAvgAsm func(dst []uint8, off, stride int, a, b []uint8, w, h int)
 
+// significanceAsm is the significant_coeff_flag and last_significant_coeff_flag
+// loop of 9.3.2.3.
+var significanceAsm func(c *cabac, sig *[64]uint8, sigBase, lastBase int,
+	sigTab, lastTab *[63]uint8, maxCoeff int) int
+
 // deblockLumaRowAsm and deblockLumaColAsm are the bS below four filter of
 // 8.7.2.3 over one edge, between rows and between columns.
 var (
