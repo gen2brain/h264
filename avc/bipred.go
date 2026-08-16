@@ -96,7 +96,8 @@ func (d *Decoder) predictPart(addr int32, x, y, w, h int, m mvInfo) {
 	px := d.lay.x + x
 	py := d.lay.y + y
 
-	r0, r1 := d.refEntry(0, m.refIdx[0]), d.refEntry(1, m.refIdx[1])
+	e0, e1 := d.refEntry(0, m.refIdx[0]), d.refEntry(1, m.refIdx[1])
+	r0, r1 := &e0, &e1
 
 	have0 := m.refIdx[0] >= 0 && r0.pic != nil
 	have1 := m.refIdx[1] >= 0 && r1.pic != nil

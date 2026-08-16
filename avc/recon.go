@@ -447,7 +447,7 @@ func addResidual8x8[P pixel](dst []P, off, stride int, b *[64]int32, maxVal int3
 	}
 }
 
-func (d *Decoder) predictLuma(r refPic, dst []uint8, off, stride, x, y, w, h int, mv [2]int16) {
+func (d *Decoder) predictLuma(r *refPic, dst []uint8, off, stride, x, y, w, h int, mv [2]int16) {
 	ref := r.pic
 	if ref == nil {
 		return
@@ -464,7 +464,7 @@ func (d *Decoder) predictLuma(r refPic, dst []uint8, off, stride, x, y, w, h int
 
 // chromaGeom fills in where a partition reads from in a chroma plane, which
 // both planes share and so is derived once per partition.
-func (d *Decoder) chromaGeom(p *mcPart, r refPic, x, y, w, h int, mv [2]int16) {
+func (d *Decoder) chromaGeom(p *mcPart, r *refPic, x, y, w, h int, mv [2]int16) {
 	ref := r.pic
 
 	px := d.lay.x + x
@@ -485,7 +485,7 @@ func (d *Decoder) chromaGeom(p *mcPart, r refPic, x, y, w, h int, mv [2]int16) {
 	p.w, p.h = w>>d.subWShift, h>>d.subHShift
 }
 
-func (d *Decoder) predictChroma(r refPic, dst []uint8, off, stride int, p *mcPart, comp int) {
+func (d *Decoder) predictChroma(r *refPic, dst []uint8, off, stride int, p *mcPart, comp int) {
 	ref := r.pic
 	if ref == nil {
 		return
@@ -500,7 +500,7 @@ func (d *Decoder) predictChroma(r refPic, dst []uint8, off, stride int, p *mcPar
 }
 
 // chromaFieldOffset is 8.4.1.4.
-func (d *Decoder) chromaFieldOffset(r refPic) int16 {
+func (d *Decoder) chromaFieldOffset(r *refPic) int16 {
 	parity := d.bottom
 
 	switch {
@@ -521,7 +521,7 @@ func (d *Decoder) chromaFieldOffset(r refPic) int16 {
 	return -2
 }
 
-func (d *Decoder) motionCompensate(r refPic, x, y, w, h int, mv [2]int16, refIdx int8, list int) {
+func (d *Decoder) motionCompensate(r *refPic, x, y, w, h int, mv [2]int16, refIdx int8, list int) {
 	cur := d.lay.pic
 	if r.pic == nil {
 		return
@@ -587,7 +587,7 @@ func (d *Decoder) plainWeights(wt *predWeight) bool {
 		identityWeight(wt.chromaWeight[1], wt.chromaOffset[1], d.chromaDenom))
 }
 
-func (d *Decoder) copyPart(r refPic, x, y, w, h int, mv [2]int16) bool {
+func (d *Decoder) copyPart(r *refPic, x, y, w, h int, mv [2]int16) bool {
 	if mv[0]&3 != 0 || mv[1]&3 != 0 {
 		return false
 	}

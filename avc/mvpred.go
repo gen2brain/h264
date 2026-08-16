@@ -20,25 +20,31 @@ func noRef() mvInfo {
 }
 
 // mvNeighbor is 8.4.1.3.2 for one neighbouring location.
-func (d *Decoder) mvNeighbor(n neighbors, addr int32, xN, yN, curBlk int) (mvInfo, bool) {
-	a, blk := d.lumaBlockNeighbor(&n, xN, yN)
+func (d *Decoder) mvNeighbor(m *mvInfo, n *neighbors, addr int32, xN, yN, curBlk int) bool {
+	a, blk := d.lumaBlockNeighbor(n, xN, yN)
 	if a == mbUnavailable {
-		return noRef(), false
+		*m = noRef()
+
+		return false
 	}
 
 	if a == curMb {
 		if int(blk) >= curBlk {
-			return noRef(), false
+			*m = noRef()
+
+			return false
 		}
 
 		a = addr
 	}
 
 	if d.mbs[a].intra {
-		return noRef(), true
+		*m = noRef()
+
+		return true
 	}
 
-	m := d.mvAt(a, blk)
+	*m = d.mvAt(a, blk)
 
 	if d.mbaff && d.mbs[a].field != n.field {
 		for l := range 2 {
@@ -56,17 +62,19 @@ func (d *Decoder) mvNeighbor(n neighbors, addr int32, xN, yN, curBlk int) (mvInf
 		}
 	}
 
-	return m, true
+	return true
 }
 
 // predMV is 8.4.1.3 for a partition of partW by partH at (x.
 func (d *Decoder) predMV(n neighbors, addr int32, x, y, partW, partH int, refIdx int8, curBlk, list int) [2]int16 {
-	na, okA := d.mvNeighbor(n, addr, x-1, y, curBlk)
-	nb, okB := d.mvNeighbor(n, addr, x, y-1, curBlk)
+	var na, nb, nc mvInfo
 
-	nc, okC := d.mvNeighbor(n, addr, x+partW, y-1, curBlk)
+	okA := d.mvNeighbor(&na, &n, addr, x-1, y, curBlk)
+	okB := d.mvNeighbor(&nb, &n, addr, x, y-1, curBlk)
+
+	okC := d.mvNeighbor(&nc, &n, addr, x+partW, y-1, curBlk)
 	if !okC {
-		nc, okC = d.mvNeighbor(n, addr, x-1, y-1, curBlk)
+		okC = d.mvNeighbor(&nc, &n, addr, x-1, y-1, curBlk)
 	}
 
 	if !okB && !okC && okA {
@@ -124,8 +132,10 @@ func (d *Decoder) predMV(n neighbors, addr int32, x, y, partW, partH int, refIdx
 
 // skipMV is 8.4.1.1.
 func (d *Decoder) skipMV(n neighbors, addr int32) [2]int16 {
-	na, okA := d.mvNeighbor(n, addr, -1, 0, 0)
-	nb, okB := d.mvNeighbor(n, addr, 0, -1, 0)
+	var na, nb mvInfo
+
+	okA := d.mvNeighbor(&na, &n, addr, -1, 0, 0)
+	okB := d.mvNeighbor(&nb, &n, addr, 0, -1, 0)
 
 	if !okA || !okB {
 		return [2]int16{}

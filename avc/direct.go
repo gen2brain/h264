@@ -80,12 +80,14 @@ func (d *Decoder) colBlock(x, y int) (mvInfo, bool) {
 
 // spatialDirectBase is the macroblock-level part of 8.4.1.2.2.
 func (d *Decoder) spatialDirectBase(n neighbors, addr int32) (refIdx [2]int8, mv [2][2]int16, zero bool) {
-	na, _ := d.mvNeighbor(n, addr, -1, 0, 0)
-	nb, _ := d.mvNeighbor(n, addr, 0, -1, 0)
+	var na, nb, nc mvInfo
 
-	nc, okC := d.mvNeighbor(n, addr, 16, -1, 0)
+	d.mvNeighbor(&na, &n, addr, -1, 0, 0)
+	d.mvNeighbor(&nb, &n, addr, 0, -1, 0)
+
+	okC := d.mvNeighbor(&nc, &n, addr, 16, -1, 0)
 	if !okC {
-		nc, _ = d.mvNeighbor(n, addr, -1, -1, 0)
+		d.mvNeighbor(&nc, &n, addr, -1, -1, 0)
 	}
 
 	for l := range 2 {
