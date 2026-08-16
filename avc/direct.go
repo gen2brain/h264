@@ -225,7 +225,9 @@ func (d *Decoder) temporalAt(addr int32, x, y int) mvInfo {
 	m.ref[0] = d.refIdent(m.refIdx[0], 0)
 	m.ref[1] = d.refIdent(0, 1)
 
-	if d.refEntry(0, m.refIdx[0]).status == refLongTerm {
+	var tmp refPic
+
+	if d.refEntry(&tmp, 0, m.refIdx[0]).status == refLongTerm {
 		m.mv[0] = mvCol
 
 		return m
@@ -252,8 +254,10 @@ func (d *Decoder) temporalAt(addr int32, x, y int) mvInfo {
 func (d *Decoder) listIndexOf(list int, ref int32) int8 {
 	frame := identFrame(ref)
 
+	var tmp refPic
+
 	for i := range d.refListLen(list) {
-		e := d.refEntry(list, int8(i))
+		e := d.refEntry(&tmp, list, int8(i))
 		if e.frame == nil || e.pic == nil {
 			continue
 		}

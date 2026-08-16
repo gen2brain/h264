@@ -41,21 +41,27 @@ func (d *Decoder) refList(list int) []refPic {
 	return d.list
 }
 
-// refEntry is 8.4.2.1.
-func (d *Decoder) refEntry(list int, idx int8) refPic {
+// refEntry is 8.4.2.1. A field macroblock of a pair predicts from a field of
+// the frame the list names, which is built in tmp; every other case addresses
+// the list itself.
+func (d *Decoder) refEntry(tmp *refPic, list int, idx int8) *refPic {
 	l := d.refList(list)
 
 	if !d.mbaff || !d.curField {
 		if int(idx) < 0 || int(idx) >= len(l) {
-			return refPic{}
+			*tmp = refPic{}
+
+			return tmp
 		}
 
-		return l[idx]
+		return &l[idx]
 	}
 
 	i := int(idx) / 2
 	if i < 0 || i >= len(l) || l[i].frame == nil {
-		return refPic{}
+		*tmp = refPic{}
+
+		return tmp
 	}
 
 	parity := d.mbParity
@@ -63,7 +69,9 @@ func (d *Decoder) refEntry(list int, idx int8) refPic {
 		parity = 1 - parity
 	}
 
-	return fieldRefPic(l[i].frame, parity, d.mbParity)
+	*tmp = fieldRefPic(l[i].frame, parity, d.mbParity)
+
+	return tmp
 }
 
 // numRefIdx is 7.4.5.1.
@@ -96,8 +104,10 @@ func (d *Decoder) predictPart(addr int32, x, y, w, h int, m mvInfo) {
 	px := d.lay.x + x
 	py := d.lay.y + y
 
-	e0, e1 := d.refEntry(0, m.refIdx[0]), d.refEntry(1, m.refIdx[1])
-	r0, r1 := &e0, &e1
+	var e0, e1 refPic
+
+	r0 := d.refEntry(&e0, 0, m.refIdx[0])
+	r1 := d.refEntry(&e1, 1, m.refIdx[1])
 
 	have0 := m.refIdx[0] >= 0 && r0.pic != nil
 	have1 := m.refIdx[1] >= 0 && r1.pic != nil
@@ -212,7 +222,9 @@ func (d *Decoder) implicitWeights(r0, r1 int8) (w0, w1, o0, o1 int32, logWD uint
 }
 
 func (d *Decoder) deriveImplicit(r0, r1 int8) int32 {
-	a, b := d.refEntry(0, r0), d.refEntry(1, r1)
+	var ea, eb refPic
+
+	a, b := d.refEntry(&ea, 0, r0), d.refEntry(&eb, 1, r1)
 	if a.pic == nil || b.pic == nil {
 		return 32
 	}

@@ -849,8 +849,9 @@ func (d *Decoder) decodeInterPredCABAC(ca *cabac, h *SliceHeader, addr int32, mb
 		mv := [2]int16{pred[0] + mvd[0], pred[1] + mvd[1]}
 
 		d.storeMV(addr, p.x, p.y, p.w, p.h, 0, mv, refIdx[i], d.refIdent(refIdx[i], 0))
-		e := d.refEntry(0, refIdx[i])
-		d.motionCompensate(&e, p.x, p.y, p.w, p.h, mv, refIdx[i], 0)
+		var tmp refPic
+
+		d.motionCompensate(d.refEntry(&tmp, 0, refIdx[i]), p.x, p.y, p.w, p.h, mv, refIdx[i], 0)
 	}
 
 	return nil
@@ -912,8 +913,9 @@ func (d *Decoder) decodeSubPredCABAC(ca *cabac, addr int32, mb *mbInfo, n *neigh
 			mv := [2]int16{pred[0] + mvd[0], pred[1] + mvd[1]}
 
 			d.storeMV(addr, x, y, p.w, p.h, 0, mv, refIdx[i], d.refIdent(refIdx[i], 0))
-			e := d.refEntry(0, refIdx[i])
-			d.motionCompensate(&e, x, y, p.w, p.h, mv, refIdx[i], 0)
+			var tmp refPic
+
+			d.motionCompensate(d.refEntry(&tmp, 0, refIdx[i]), x, y, p.w, p.h, mv, refIdx[i], 0)
 		}
 	}
 
