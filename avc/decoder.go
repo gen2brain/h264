@@ -46,10 +46,10 @@ is not.
 [ErrInvalid] means the bitstream is malformed. [ErrUnsupported] means it is
 valid and declares a coding tool this decoder does not implement, which is
 refused rather than decoded into a picture that merely looks plausible. Those
-tools are 4:2:2, 4:4:4 and monochrome sampling, bit depths above 8, the lossless
-transform bypass, separate colour planes, SI and SP slices, slice groups, data
-partitioning, the multiview and scalable extensions, and direct prediction from
-a picture coded with field macroblock pairs.
+tools are 4:4:4 sampling, bit depths above 8, the lossless transform bypass,
+separate colour planes, SI and SP slices, slice groups, data partitioning, the
+multiview and scalable extensions, and direct prediction from a picture coded
+with field macroblock pairs.
 
 # Limits
 
@@ -173,7 +173,10 @@ type Decoder struct {
 	activeSPS *SPS
 	activePPS *PPS
 
-	chromaArrayType uint32
+	chromaArrayType       uint32
+	subWidthC, subHeightC int
+	mbWidthC, mbHeightC   int
+	chromaBlocks          int
 
 	scale levelScale
 
@@ -338,6 +341,9 @@ func (d *Decoder) activate(s *SPS, p *PPS) error {
 
 	d.activeSPS, d.activePPS = s, p
 	d.chromaArrayType = s.ChromaArrayType()
+	d.subWidthC, d.subHeightC = int(s.SubWidthC()), int(s.SubHeightC())
+	d.mbWidthC, d.mbHeightC = int(s.MbWidthC()), int(s.MbHeightC())
+	d.chromaBlocks = d.mbWidthC * d.mbHeightC / 16
 	d.mbWidth = int32(w)
 	d.frameMbHeight = int32(h)
 
@@ -359,7 +365,7 @@ func (d *Decoder) activate(s *SPS, p *PPS) error {
 
 func (d *Decoder) refuse(s *SPS, p *PPS) error {
 	switch {
-	case s.ChromaArrayType() != 0 && s.ChromaArrayType() != 1:
+	case s.ChromaArrayType() == 3:
 		return errUnsupportedf("chroma_format_idc %d", s.ChromaFormatIDC)
 	case s.BitDepthLumaMinus8 != 0 || s.BitDepthChromaMinus8 != 0:
 		return errUnsupportedf("bit depth %d/%d", s.BitDepthY(), s.BitDepthC())

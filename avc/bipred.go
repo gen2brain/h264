@@ -130,8 +130,8 @@ func (d *Decoder) predictPart(addr int32, x, y, w, h int, m mvInfo) {
 		return
 	}
 
-	cw, ch := w/2, h/2
-	cxp, cyp := px/2, py/2
+	cw, ch := w/d.subWidthC, h/d.subHeightC
+	cxp, cyp := px/d.subWidthC, py/d.subHeightC
 
 	for comp := range 2 {
 		d.predictChroma(r0, b0[:], 0, cw, x, y, w, h, m.mv[0], comp)

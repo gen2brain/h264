@@ -2,8 +2,9 @@ package avc
 
 // mbLayout is where a macroblock's samples sit.
 type mbLayout struct {
-	pic  *Picture
-	x, y int
+	pic    *Picture
+	x, y   int
+	cx, cy int
 }
 
 func (d *Decoder) startMB(addr int32) {
@@ -22,7 +23,7 @@ func (d *Decoder) layout(addr int32) mbLayout {
 	w := d.mbWidth
 
 	if !d.mbaff {
-		return mbLayout{pic: d.cur, x: int(addr%w) * 16, y: int(addr/w) * 16}
+		return d.chromaLayout(mbLayout{pic: d.cur, x: int(addr%w) * 16, y: int(addr/w) * 16})
 	}
 
 	pair := addr / 2
@@ -30,10 +31,18 @@ func (d *Decoder) layout(addr int32) mbLayout {
 	parity := int(addr % 2)
 
 	if d.mbs[addr].field {
-		return mbLayout{pic: d.cur.field(parity), x: col * 16, y: row * 16}
+		return d.chromaLayout(mbLayout{pic: d.cur.field(parity), x: col * 16, y: row * 16})
 	}
 
-	return mbLayout{pic: d.cur, x: col * 16, y: row*32 + parity*16}
+	return d.chromaLayout(mbLayout{pic: d.cur, x: col * 16, y: row*32 + parity*16})
+}
+
+func (d *Decoder) chromaLayout(l mbLayout) mbLayout {
+	if d.chromaArrayType != 0 {
+		l.cx, l.cy = l.x/d.subWidthC, l.y/d.subHeightC
+	}
+
+	return l
 }
 
 // intraAvailable is the sample availability of 8.3.1.2.
@@ -78,7 +87,7 @@ func (d *Decoder) chromaAt(n *neighbors, xN, yN, comp, w, h int) int32 {
 		plane = l.pic.Cr
 	}
 
-	return int32(plane[(l.y/2+yW)*l.pic.StrideC+l.x/2+xW])
+	return int32(plane[(l.cy+yW)*l.pic.StrideC+l.cx+xW])
 }
 
 func (d *Decoder) lumaRun(n *neighbors, xN, yN, count int, vertical bool, out []int32) {
@@ -133,7 +142,7 @@ func (d *Decoder) chromaRun(n *neighbors, xN, yN, count, comp, w, h int, vertica
 		plane = p.Cr
 	}
 
-	off := (l.y/2+yW)*p.StrideC + l.x/2 + xW
+	off := (l.cy+yW)*p.StrideC + l.cx + xW
 
 	step := 1
 	if vertical {
@@ -306,6 +315,21 @@ func (d *Decoder) reconI16x16(n *neighbors, lay mbLayout, mb *mbInfo, res *mbRes
 	}
 }
 
+// chromaDCTransform is 8.5.11, whose 4:2:2 form quantises the DC at QP'c + 3.
+func (d *Decoder) chromaDCTransform(dc []int32, list int, qpC int32) {
+	if d.chromaArrayType == 2 {
+		qp := qpC + 3
+
+		hadamard2x4(dc)
+		dequantChromaDC(dc, d.scale.l4[list][qp%6][0], qp, 6)
+
+		return
+	}
+
+	hadamard2x2(dc)
+	dequantChromaDC(dc, d.scale.l4[list][qpC%6][0], qpC, 5)
+}
+
 func (d *Decoder) reconChroma(n *neighbors, lay mbLayout, mb *mbInfo, res *mbResidual, qpY int32) {
 	p := lay.pic
 
@@ -313,8 +337,8 @@ func (d *Decoder) reconChroma(n *neighbors, lay mbLayout, mb *mbInfo, res *mbRes
 		return
 	}
 
-	w, h := 8, 8
-	cx, cy := lay.x/2, lay.y/2
+	w, h := d.mbWidthC, d.mbHeightC
+	cx, cy := lay.cx, lay.cy
 
 	pps := d.activePPS
 
@@ -346,7 +370,7 @@ func (d *Decoder) reconChroma(n *neighbors, lay mbLayout, mb *mbInfo, res *mbRes
 		}
 
 		predIntraChroma(plane, cy*p.StrideC+cx, p.StrideC, int(mb.chromaMode), &r,
-			w, h, 1, 255)
+			w, h, d.chromaArrayType, 255)
 
 		if mb.cbpChroma == 0 {
 			continue
@@ -355,12 +379,11 @@ func (d *Decoder) reconChroma(n *neighbors, lay mbLayout, mb *mbInfo, res *mbRes
 		qpC := chromaQP(qpY, offset)
 		scale := &d.scale.l4[1+comp][qpC%6]
 
-		dc := res.chromaDC[comp][:4]
+		d.chromaDCTransform(res.chromaDC[comp][:d.chromaBlocks], 1+comp, qpC)
 
-		hadamard2x2(dc)
-		dequantChromaDC(dc, d.scale.l4[1+comp][qpC%6][0], qpC)
+		dc := res.chromaDC[comp][:]
 
-		for blk := range 4 {
+		for blk := range d.chromaBlocks {
 			b := res.chroma[comp][blk]
 
 			if mb.cbpChroma == 2 {
@@ -453,14 +476,23 @@ func (d *Decoder) predictChroma(r refPic, dst []uint8, off, stride, x, y, w, h i
 		src = ref.Cr
 	}
 
-	mvy := mv[1] + d.chromaFieldOffset(r)
+	mvy := mv[1]
+	if d.chromaArrayType == 1 {
+		mvy += d.chromaFieldOffset(r)
+	}
 
-	sx := px/2 + int(mv[0]>>3)
-	sy := py/2 + int(mvy>>3)
+	// 8.4.1.4 leaves the vector in luma units, so a vertically unsubsampled
+	// chroma plane reads it at quarter-sample precision, not eighth.
+	shift := 1 + d.subHeightC
+	frac := 4*d.subHeightC - 1
+	step := 8 / (4 * d.subHeightC)
 
-	fx, fy := int(mv[0]&7), int(mvy&7)
+	sx := px/d.subWidthC + int(mv[0]>>3)
+	sy := py/d.subHeightC + int(mvy>>shift)
 
-	cw, ch := w/2, h/2
+	fx, fy := int(mv[0]&7), int(mvy&int16(frac))*step
+
+	cw, ch := w/d.subWidthC, h/d.subHeightC
 
 	predChroma(dst, off, stride, src, ref.StrideC, ref.WidthC, ref.HeightC,
 		sx, sy, fx, fy, cw, ch)
@@ -521,8 +553,8 @@ func (d *Decoder) motionCompensate(r refPic, x, y, w, h int, mv [2]int16, refIdx
 		return
 	}
 
-	cw, ch := w/2, h/2
-	cxp, cyp := px/2, py/2
+	cw, ch := w/d.subWidthC, h/d.subHeightC
+	cxp, cyp := px/d.subWidthC, py/d.subHeightC
 
 	for comp := range 2 {
 		dst := cur.Cb
@@ -568,24 +600,28 @@ func (d *Decoder) copyPart(r refPic, x, y, w, h int, mv [2]int16) bool {
 	}
 
 	if cur.WidthC != 0 {
-		mvy := mv[1] + d.chromaFieldOffset(r)
+		mvy := mv[1]
+		if d.chromaArrayType == 1 {
+			mvy += d.chromaFieldOffset(r)
+		}
 
-		if mv[0]&7 != 0 || mvy&7 != 0 {
+		if mv[0]&7 != 0 || mvy&int16(4*d.subHeightC-1) != 0 {
 			return false
 		}
 
-		cw, ch := w/2, h/2
+		cw, ch := w/d.subWidthC, h/d.subHeightC
+		cpx, cpy := px/d.subWidthC, py/d.subHeightC
 
-		csx := px/2 + int(mv[0]>>3)
-		csy := py/2 + int(mvy>>3)
+		csx := cpx + int(mv[0]>>3)
+		csy := cpy + int(mvy>>(1+d.subHeightC))
 
 		if !mcInterior(csx, csy, cw, ch, ref.WidthC, ref.HeightC) {
 			return false
 		}
 
-		mcCopy8Asm(cur.Cb[py/2*cur.StrideC+px/2:], cur.StrideC,
+		mcCopy8Asm(cur.Cb[cpy*cur.StrideC+cpx:], cur.StrideC,
 			ref.Cb[csy*ref.StrideC+csx:], ref.StrideC, cw, ch)
-		mcCopy8Asm(cur.Cr[py/2*cur.StrideC+px/2:], cur.StrideC,
+		mcCopy8Asm(cur.Cr[cpy*cur.StrideC+cpx:], cur.StrideC,
 			ref.Cr[csy*ref.StrideC+csx:], ref.StrideC, cw, ch)
 	}
 
@@ -658,7 +694,7 @@ func (d *Decoder) reconChromaResidual(addr int32, mb *mbInfo, res *mbResidual, p
 		return
 	}
 
-	cx, cy := px/2, py/2
+	cx, cy := d.lay.cx, d.lay.cy
 	pps := d.activePPS
 
 	for comp := range 2 {
@@ -673,12 +709,11 @@ func (d *Decoder) reconChromaResidual(addr int32, mb *mbInfo, res *mbResidual, p
 		qpC := chromaQP(qpY, offset)
 		scale := &d.scale.l4[4+comp][qpC%6]
 
-		dc := res.chromaDC[comp][:4]
+		d.chromaDCTransform(res.chromaDC[comp][:d.chromaBlocks], 4+comp, qpC)
 
-		hadamard2x2(dc)
-		dequantChromaDC(dc, d.scale.l4[4+comp][qpC%6][0], qpC)
+		dc := res.chromaDC[comp][:]
 
-		for blk := range 4 {
+		for blk := range d.chromaBlocks {
 			b := res.chroma[comp][blk]
 
 			if mb.cbpChroma == 2 {

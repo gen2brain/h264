@@ -132,11 +132,11 @@ func dequantLumaDC(dc *[16]int32, scaleDC, qp int32) {
 	}
 }
 
-func dequantChromaDC(dc []int32, scaleDC, qp int32) {
+func dequantChromaDC(dc []int32, scaleDC, qp, shift int32) {
 	per := qp / 6
 
 	for i := range dc {
-		dc[i] = dc[i] * scaleDC << per >> 5
+		dc[i] = dc[i] * scaleDC << per >> shift
 	}
 }
 
@@ -241,6 +241,25 @@ func hadamard4x4(dc *[16]int32) {
 		d := dc[j] - dc[4+j] + dc[8+j] - dc[12+j]
 
 		dc[j], dc[4+j], dc[8+j], dc[12+j] = a, b, c, d
+	}
+}
+
+// hadamard2x4 is the chroma DC transform of 8.5.11.1 at 4:2:2, over a 2 wide
+// by 4 tall array in raster order.
+func hadamard2x4(dc []int32) {
+	for j := range 2 {
+		c0, c1, c2, c3 := dc[j], dc[2+j], dc[4+j], dc[6+j]
+
+		dc[j] = c0 + c1 + c2 + c3
+		dc[2+j] = c0 + c1 - c2 - c3
+		dc[4+j] = c0 - c1 - c2 + c3
+		dc[6+j] = c0 - c1 + c2 - c3
+	}
+
+	for i := range 4 {
+		a, b := dc[i*2], dc[i*2+1]
+
+		dc[i*2], dc[i*2+1] = a+b, a-b
 	}
 }
 

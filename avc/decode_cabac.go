@@ -608,13 +608,13 @@ func (d *Decoder) decodePCMCABAC(ca *cabac, addr int32, mb *mbInfo, qpY *int32) 
 	}
 
 	if p.WidthC != 0 {
-		cx, cy := px/2, py/2
+		cx, cy := d.lay.cx, d.lay.cy
 
 		for _, plane := range [][]uint8{p.Cb, p.Cr} {
-			for y := range 8 {
+			for y := range d.mbHeightC {
 				row := plane[(cy+y)*p.StrideC+cx:]
 
-				for x := range 8 {
+				for x := range d.mbWidthC {
 					row[x] = uint8(ca.bits(8))
 				}
 			}
@@ -961,9 +961,9 @@ func (d *Decoder) cbfIncLuma(n neighbors, addr int32, mb *mbInfo, x, y int) int 
 
 func (d *Decoder) cbfIncChroma(n neighbors, addr int32, mb *mbInfo, x, y, comp int) int {
 	get := func(xN, yN int) int {
-		a, blk := d.chromaBlockNeighbor(&n, xN, yN, 8, 8)
+		a, blk := d.chromaBlockNeighbor(&n, xN, yN, d.mbWidthC, d.mbHeightC)
 
-		i := 16 + comp*4 + int(blk)
+		i := 16 + comp*16 + int(blk)
 
 		if a == curMb {
 			if mb.nz[i] != 0 {
@@ -991,7 +991,20 @@ func (d *Decoder) cbfIncDC(n neighbors, mb *mbInfo, bit uint8, i16 bool) int {
 	return get(n.a) + 2*get(n.b)
 }
 
-var chromaDCScan = [4]uint8{0, 1, 2, 3}
+// chroma420DCScan is the identity; chroma422DCScan is the 2x4 inverse scan of
+// 8.5.11.1.
+var (
+	chroma420DCScan = [4]uint8{0, 1, 2, 3}
+	chroma422DCScan = [8]uint8{0, 2, 1, 4, 6, 3, 5, 7}
+)
+
+func (d *Decoder) chromaDCScan() []uint8 {
+	if d.chromaArrayType == 2 {
+		return chroma422DCScan[:]
+	}
+
+	return chroma420DCScan[:]
+}
 
 // residualCABAC is 9.3.2.3.
 func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCoeff int) {
@@ -1010,7 +1023,7 @@ func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCo
 			sigInc = int(sigCoeffOffset8x8[d.mbField][i])
 			lastInc = int(lastCoeffOffset8x8[i])
 		case 3:
-			sigInc = min(i, 2)
+			sigInc = min(i/(d.chromaBlocks/4), 2)
 			lastInc = sigInc
 		default:
 			sigInc, lastInc = i, i
@@ -1129,19 +1142,19 @@ func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n neigh
 
 		mb.cbfDC |= 2 << comp
 
-		d.residualCABAC(ca, res.chromaDC[comp][:], chromaDCScan[:], 3, 4)
+		d.residualCABAC(ca, res.chromaDC[comp][:], d.chromaDCScan(), 3, d.chromaBlocks)
 	}
 
 	if mb.cbpChroma == 2 {
 		for comp := range 2 {
-			for blk := range 4 {
+			for blk := range d.chromaBlocks {
 				x, y := blk%2*4, blk/2*4
 
 				if ca.decision(ctxCodedBlockFlag+cbfBlockCatOffset[4]+d.cbfIncChroma(n, addr, mb, x, y, comp)) == 0 {
 					continue
 				}
 
-				mb.nz[16+comp*4+blk] = 1
+				mb.nz[16+comp*16+blk] = 1
 
 				d.residualCABAC(ca, res.chroma[comp][blk][:], d.scan4x4[1:], 4, 15)
 			}

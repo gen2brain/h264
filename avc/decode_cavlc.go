@@ -759,8 +759,8 @@ func (d *Decoder) decodePCM(c *getBits, addr int32, mb *mbInfo, qpY *int32) erro
 		}
 	}
 
-	wc, hc := p.WidthC/(p.Width/16), p.HeightC/(p.Height/16)
-	cx, cy := px*wc/16, py*hc/16
+	wc, hc := d.mbWidthC, d.mbHeightC
+	cx, cy := d.lay.cx, d.lay.cy
 
 	for _, plane := range [][]uint8{p.Cb, p.Cr} {
 		for y := range hc {
@@ -799,7 +799,7 @@ func (d *Decoder) blockNC(n neighbors, addr int32, x, y, comp int) int {
 		if comp == 0 {
 			a, blk = d.lumaBlockNeighbor(&n, xN, yN)
 		} else {
-			a, blk = d.chromaBlockNeighbor(&n, xN, yN, 8, 8)
+			a, blk = d.chromaBlockNeighbor(&n, xN, yN, d.mbWidthC, d.mbHeightC)
 		}
 
 		if a == mbUnavailable {
@@ -820,7 +820,7 @@ func (d *Decoder) blockNC(n neighbors, addr int32, x, y, comp int) int {
 			return int(m.nz[blk])
 		}
 
-		return int(m.nz[16+(comp-1)*4+int(blk)])
+		return int(m.nz[16+(comp-1)*16+int(blk)])
 	}
 
 	na := get(x-1, y)
@@ -901,17 +901,26 @@ func (d *Decoder) decodeResidual(c *getBits, addr int32, mb *mbInfo, res *mbResi
 		return nil
 	}
 
+	nCDC := -1
+	if d.chromaArrayType == 2 {
+		nCDC = -2
+	}
+
+	scan := d.chromaDCScan()
+
 	for comp := range 2 {
-		if err := d.residualBlockCAVLC(c, &b, -1, 4); err != nil {
+		if err := d.residualBlockCAVLC(c, &b, nCDC, d.chromaBlocks); err != nil {
 			return err
 		}
 
-		copy(res.chromaDC[comp][:4], b.level[:4])
+		for i := range d.chromaBlocks {
+			res.chromaDC[comp][scan[i]] = b.level[i]
+		}
 	}
 
 	if mb.cbpChroma == 2 {
 		for comp := range 2 {
-			for blk := range 4 {
+			for blk := range d.chromaBlocks {
 				x, y := blk%2*4, blk/2*4
 
 				nC := d.blockNC(n, addr, x, y, comp+1)
@@ -920,7 +929,7 @@ func (d *Decoder) decodeResidual(c *getBits, addr int32, mb *mbInfo, res *mbResi
 					return err
 				}
 
-				mb.nz[16+comp*4+blk] = uint8(b.total)
+				mb.nz[16+comp*16+blk] = uint8(b.total)
 
 				for i := range 15 {
 					res.chroma[comp][blk][d.scan4x4[1+i]] = b.level[i]
