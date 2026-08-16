@@ -133,9 +133,14 @@ func (d *Decoder) predictPart(addr int32, x, y, w, h int, m mvInfo) {
 	cw, ch := w>>d.subWShift, h>>d.subHShift
 	cxp, cyp := px>>d.subWShift, py>>d.subHShift
 
+	var g0, g1 mcPart
+
+	d.chromaGeom(&g0, r0, x, y, w, h, m.mv[0])
+	d.chromaGeom(&g1, r1, x, y, w, h, m.mv[1])
+
 	for comp := range 2 {
-		d.predictChroma(r0, b0[:], 0, cw, x, y, w, h, m.mv[0], comp)
-		d.predictChroma(r1, b1[:], 0, cw, x, y, w, h, m.mv[1], comp)
+		d.predictChroma(r0, b0[:], 0, cw, &g0, comp)
+		d.predictChroma(r1, b1[:], 0, cw, &g1, comp)
 
 		w0, w1, o0, o1, logWD = d.biWeightsChroma(m.refIdx[0], m.refIdx[1], comp)
 

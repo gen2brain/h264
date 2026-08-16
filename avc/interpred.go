@@ -279,10 +279,23 @@ func mcTapHV(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h,
 	}
 }
 
+// mcPart is everything 8.4.2.2 needs about the source. It is passed by pointer
+// because the argument list otherwise runs past the registers Go has for it,
+// and these are the two most called functions in the decoder.
+type mcPart struct {
+	src        []uint8
+	refStride  int
+	picW, picH int
+	x, y       int
+	fx, fy     int
+	w, h       int
+}
+
 // predChroma is 8.4.2.2.2.
-func predChroma(sc *mcScratch, dst []uint8, off, stride int, ref []uint8, refStride, picW, picH,
-	x, y, fx, fy, w, h int,
-) {
+func predChroma(sc *mcScratch, dst []uint8, off, stride int, p *mcPart) {
+	ref, refStride, picW, picH := p.src, p.refStride, p.picW, p.picH
+	x, y, fx, fy, w, h := p.x, p.y, p.fx, p.fy, p.w, p.h
+
 	var rx, ry int
 
 	if fx != 0 {

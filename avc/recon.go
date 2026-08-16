@@ -462,19 +462,13 @@ func (d *Decoder) predictLuma(r refPic, dst []uint8, off, stride, x, y, w, h int
 		sx, sy, fx, fy, w, h, d.maxY)
 }
 
-func (d *Decoder) predictChroma(r refPic, dst []uint8, off, stride, x, y, w, h int, mv [2]int16, comp int) {
+// chromaGeom fills in where a partition reads from in a chroma plane, which
+// both planes share and so is derived once per partition.
+func (d *Decoder) chromaGeom(p *mcPart, r refPic, x, y, w, h int, mv [2]int16) {
 	ref := r.pic
-	if ref == nil {
-		return
-	}
 
 	px := d.lay.x + x
 	py := d.lay.y + y
-
-	src := ref.Cb
-	if comp == 1 {
-		src = ref.Cr
-	}
 
 	mvy := mv[1]
 	if d.chromaArrayType == 1 {
@@ -483,15 +477,26 @@ func (d *Decoder) predictChroma(r refPic, dst []uint8, off, stride, x, y, w, h i
 
 	// 8.4.1.4 leaves the vector in luma units, so a vertically unsubsampled
 	// chroma plane reads it at quarter-sample precision, not eighth.
-	sx := px>>d.subWShift + int(mv[0]>>3)
-	sy := py>>d.subHShift + int(mvy>>d.mvShiftC)
+	p.refStride, p.picW, p.picH = ref.StrideC, ref.WidthC, ref.HeightC
+	p.x = px>>d.subWShift + int(mv[0]>>3)
+	p.y = py>>d.subHShift + int(mvy>>d.mvShiftC)
+	p.fx = int(mv[0] & 7)
+	p.fy = int(mvy&d.mvFracC) * d.mvStepC
+	p.w, p.h = w>>d.subWShift, h>>d.subHShift
+}
 
-	fx, fy := int(mv[0]&7), int(mvy&d.mvFracC)*d.mvStepC
+func (d *Decoder) predictChroma(r refPic, dst []uint8, off, stride int, p *mcPart, comp int) {
+	ref := r.pic
+	if ref == nil {
+		return
+	}
 
-	cw, ch := w>>d.subWShift, h>>d.subHShift
+	p.src = ref.Cb
+	if comp == 1 {
+		p.src = ref.Cr
+	}
 
-	predChroma(&d.mc, dst, off, stride, src, ref.StrideC, ref.WidthC, ref.HeightC,
-		sx, sy, fx, fy, cw, ch)
+	predChroma(&d.mc, dst, off, stride, p)
 }
 
 // chromaFieldOffset is 8.4.1.4.
@@ -552,6 +557,10 @@ func (d *Decoder) motionCompensate(r refPic, x, y, w, h int, mv [2]int16, refIdx
 	cw, ch := w>>d.subWShift, h>>d.subHShift
 	cxp, cyp := px>>d.subWShift, py>>d.subHShift
 
+	var g mcPart
+
+	d.chromaGeom(&g, r, x, y, w, h, mv)
+
 	for comp := range 2 {
 		dst := cur.Cb
 		if comp == 1 {
@@ -559,14 +568,14 @@ func (d *Decoder) motionCompensate(r refPic, x, y, w, h int, mv [2]int16, refIdx
 		}
 
 		if wt == nil || identityWeight(wt.chromaWeight[comp], wt.chromaOffset[comp], d.chromaDenom) {
-			d.predictChroma(r, dst, cyp*cur.StrideC+cxp, cur.StrideC, x, y, w, h, mv, comp)
+			d.predictChroma(r, dst, cyp*cur.StrideC+cxp, cur.StrideC, &g, comp)
 
 			continue
 		}
 
 		tmp := &d.mcTmp
 
-		d.predictChroma(r, tmp[:], 0, cw, x, y, w, h, mv, comp)
+		d.predictChroma(r, tmp[:], 0, cw, &g, comp)
 		applyWeight(dst, cyp*cur.StrideC+cxp, cur.StrideC, tmp[:], cw, ch,
 			wt.chromaWeight[comp], wt.chromaOffset[comp], d.chromaDenom, d.maxC)
 	}
