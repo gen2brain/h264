@@ -1,10 +1,140 @@
 package avc
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 )
+
+// corpusStreams reads every bitstream under BENCH_CORPUS that this decoder
+// accepts. One clip is not a measurement: the fractional-position mix alone
+// varies by an order of magnitude between two streams of the same corpus, so a
+// kernel is judged against the whole set rather than against a favourite.
+func corpusStreams(b *testing.B) ([][]byte, int64) {
+	b.Helper()
+
+	root := os.Getenv("BENCH_CORPUS")
+	if root == "" {
+		b.Skip("set BENCH_CORPUS")
+	}
+
+	var paths []string
+
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".264", ".h264", ".jsv", ".26l", ".avc":
+			paths = append(paths, path)
+		}
+
+		return nil
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	sort.Strings(paths)
+
+	var (
+		streams [][]byte
+		pixels  int64
+	)
+
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+
+		n, err := benchPixels(data)
+		if err != nil || n == 0 {
+			continue
+		}
+
+		streams = append(streams, data)
+		pixels += n
+	}
+
+	if len(streams) == 0 {
+		b.Skip("no decodable streams in BENCH_CORPUS")
+	}
+
+	return streams, pixels
+}
+
+// benchPixels decodes one stream and reports its luma sample count, or an
+// error for a stream this decoder refuses or cannot read.
+func benchPixels(data []byte) (n int64, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = errors.New("panic")
+		}
+	}()
+
+	var d Decoder
+
+	for _, nal := range SplitAnnexB(data) {
+		out, err := d.DecodeNAL(nal)
+		if err != nil {
+			return 0, err
+		}
+
+		for _, p := range out {
+			n += int64(p.Width * p.Height)
+			p.Release()
+		}
+	}
+
+	for _, p := range d.Flush() {
+		n += int64(p.Width * p.Height)
+		p.Release()
+	}
+
+	return n, nil
+}
+
+// BenchmarkCorpus is the measurement a SIMD change is judged by.
+func BenchmarkCorpus(b *testing.B) {
+	streams, pixels := corpusStreams(b)
+
+	b.Logf("%d streams, %.1f Mpixel per pass", len(streams), float64(pixels)/1e6)
+
+	var done int64
+
+	b.ReportAllocs()
+	b.ResetTimer()
+
+	for b.Loop() {
+		for _, data := range streams {
+			var d Decoder
+
+			for _, nal := range SplitAnnexB(data) {
+				out, _ := d.DecodeNAL(nal)
+				for _, p := range out {
+					p.Release()
+				}
+			}
+
+			for _, p := range d.Flush() {
+				p.Release()
+			}
+		}
+
+		done += pixels
+	}
+
+	b.StopTimer()
+
+	if n := b.Elapsed().Seconds(); n > 0 {
+		b.ReportMetric(float64(done)/n/1e6, "Mpixel/s")
+	}
+}
 
 func benchStream(b *testing.B, name string) {
 	b.Helper()
