@@ -1010,39 +1010,63 @@ func (d *Decoder) chromaDCScan() []uint8 {
 	return chroma420DCScan[:]
 }
 
-// residualCABAC is 9.3.2.3.
-func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCoeff int) {
-	var sig [64]bool
+// coeffInc and chromaDCInc are the ctxIdxInc of 9.3.3.1.3 for the scans whose
+// increment is the scanning position itself, chromaDCInc indexed by the shift
+// that turns that position into Min(i/NumC8x8, 2).
+var (
+	coeffInc    [63]uint8
+	chromaDCInc [3][63]uint8
+)
 
+func init() {
+	for i := range coeffInc {
+		coeffInc[i] = uint8(i)
+
+		for s := range chromaDCInc {
+			chromaDCInc[s][i] = uint8(min(i>>s, 2))
+		}
+	}
+}
+
+// significance is the significant_coeff_flag and last_significant_coeff_flag
+// loop of 9.3.2.3, returning the number of coefficients the block carries.
+func (c *cabac) significance(sig *[64]uint8, sigBase, lastBase int, sigTab, lastTab *[63]uint8,
+	maxCoeff int,
+) int {
 	numCoeff := maxCoeff
 
-	sigBase := int(sigCoeffOffset[d.mbField][cat])
-	lastBase := int(lastCoeffOffset[d.mbField][cat])
-
 	for i := 0; i < numCoeff-1; i++ {
-		var sigInc, lastInc int
+		b := c.decision(sigBase + int(sigTab[i]))
+		sig[i] = uint8(b)
 
-		switch cat {
-		case 5:
-			sigInc = int(sigCoeffOffset8x8[d.mbField][i])
-			lastInc = int(lastCoeffOffset8x8[i])
-		case 3:
-			sigInc = min(i>>d.chromaDCShift, 2)
-			lastInc = sigInc
-		default:
-			sigInc, lastInc = i, i
-		}
-
-		if ca.decision(sigBase+sigInc) != 0 {
-			sig[i] = true
-
-			if ca.decision(lastBase+lastInc) != 0 {
-				numCoeff = i + 1
-			}
+		if b != 0 && c.decision(lastBase+int(lastTab[i])) != 0 {
+			numCoeff = i + 1
 		}
 	}
 
-	sig[numCoeff-1] = true
+	sig[numCoeff-1] = 1
+
+	return numCoeff
+}
+
+// residualCABAC is 9.3.2.3.
+func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCoeff int) {
+	sigBase := int(sigCoeffOffset[d.mbField][cat])
+	lastBase := int(lastCoeffOffset[d.mbField][cat])
+
+	sigTab, lastTab := &coeffInc, &coeffInc
+
+	switch cat {
+	case 5:
+		sigTab, lastTab = &sigCoeffOffset8x8[d.mbField], &lastCoeffOffset8x8
+	case 3:
+		sigTab = &chromaDCInc[d.chromaDCShift]
+		lastTab = sigTab
+	}
+
+	sig := &d.sig
+
+	numCoeff := ca.significance(sig, sigBase, lastBase, sigTab, lastTab, maxCoeff)
 
 	absBase := int(coeffAbsLevelOffset[cat])
 
@@ -1054,7 +1078,7 @@ func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCo
 	node := 0
 
 	for i := numCoeff - 1; i >= 0; i-- {
-		if !sig[i] {
+		if sig[i] == 0 {
 			continue
 		}
 

@@ -259,6 +259,8 @@ type Decoder struct {
 	mcB0  [16 * 16]uint8
 	mcB1  [16 * 16]uint8
 
+	sig [64]uint8
+
 	cb getBits
 	ca cabac
 }
