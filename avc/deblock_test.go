@@ -1,0 +1,163 @@
+package avc
+
+import (
+	"math/rand/v2"
+	"testing"
+)
+
+func TestDeblockChromaAsm(t *testing.T) {
+	if deblockChromaRowAsm == nil {
+		t.Skip("no kernel compiled in")
+	}
+
+	t.Run("row", func(t *testing.T) { testDeblockChroma(t, false) })
+	t.Run("col", func(t *testing.T) { testDeblockChroma(t, true) })
+}
+
+func testDeblockChroma(t *testing.T, column bool) {
+	t.Helper()
+
+	k, pStep, step := deblockChromaRowAsm, -48, 1
+	if column {
+		k, pStep, step = deblockChromaColAsm, -1, 48
+	}
+
+	rng := rand.New(rand.NewPCG(9, 10))
+
+	const (
+		stride = 48
+		rows   = 24
+		off    = 5*stride + 6
+	)
+
+	for _, spread := range []int{2, 8, 40, 255} {
+		for _, idx := range []int{16, 22, 30, 39, 47, 51} {
+			e := edgeParams{
+				alphaC:  int32(alphaTable[idx]),
+				betaC:   int32(betaTable[idx]),
+				indexAC: idx,
+			}
+
+			for _, bs := range [][4]int32{
+				{0, 0, 0, 0}, {1, 0, 2, 3}, {3, 3, 3, 3}, {4, 4, 4, 4},
+				{2, 0, 0, 1}, {0, 3, 0, 2}, {4, 0, 4, 0},
+			} {
+				base := make([]uint8, stride*rows)
+				for i := range base {
+					base[i] = uint8(128 + rng.IntN(2*spread+1) - spread)
+				}
+
+				want := make([]uint8, len(base))
+				got := make([]uint8, len(base))
+
+				copy(want, base)
+				copy(got, base)
+
+				b := bs
+
+				filterChromaEdgeGo(want, off, pStep, step, &b, &e)
+				k(got, off, stride, chromaStrengths(&b, &e), e.alphaC, e.betaC)
+
+				for i := range want {
+					if want[i] != got[i] {
+						t.Fatalf("spread %d index %d bs %v: byte %d is %d, want %d",
+							spread, idx, bs, i, got[i], want[i])
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestDeblockLumaAsm(t *testing.T) {
+	if deblockLumaRowAsm == nil {
+		t.Skip("no kernel compiled in")
+	}
+
+	t.Run("row", func(t *testing.T) { testDeblockLuma(t, false) })
+	t.Run("col", func(t *testing.T) { testDeblockLuma(t, true) })
+}
+
+func testDeblockLuma(t *testing.T, column bool) {
+	t.Helper()
+
+	k, pStep, step := deblockLumaRowAsm, -48, 1
+	if column {
+		k, pStep, step = deblockLumaColAsm, -1, 48
+	}
+
+	if k == nil {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(7, 8))
+
+	const (
+		stride = 48
+		rows   = 24
+		off    = 5*stride + 6
+	)
+
+	for _, spread := range []int{2, 8, 40, 255} {
+		for _, idx := range []int{16, 22, 30, 39, 47, 51} {
+			e := edgeParams{
+				alphaY:  int32(alphaTable[idx]),
+				betaY:   int32(betaTable[idx]),
+				indexAY: idx,
+			}
+
+			for _, bs := range [][4]int32{
+				{0, 0, 0, 0}, {1, 0, 2, 3}, {3, 3, 3, 3}, {1, 1, 1, 1},
+				{2, 0, 0, 1}, {0, 3, 0, 2}, {3, 2, 1, 0}, {4, 4, 4, 4},
+			} {
+				base := make([]uint8, stride*rows)
+				for i := range base {
+					base[i] = uint8(128 + rng.IntN(2*spread+1) - spread)
+				}
+
+				want := make([]uint8, len(base))
+				got := make([]uint8, len(base))
+
+				copy(want, base)
+				copy(got, base)
+
+				b := bs
+
+				filterLumaEdgeGo(want, off, pStep, step, &b, &e)
+
+				var tc uint64
+
+				for g, bS := range b {
+					v := uint64(0xffff)
+					if bS != 0 && bS != 4 {
+						v = uint64(tc0Table[idx][bS-1])
+					}
+
+					tc |= v << (16 * g)
+				}
+
+				if b[0] == 4 {
+					s := deblockLumaRowStrongAsm
+					if column {
+						s = deblockLumaColStrongAsm
+					}
+
+					if s == nil {
+						continue
+					}
+
+					s(got, off, stride, e.alphaY, e.betaY)
+				} else {
+					k(got, off, stride, tc, e.alphaY, e.betaY)
+				}
+
+				for i := range want {
+					if want[i] != got[i] {
+						t.Fatalf("spread %d index %d bs %v: byte %d is %d, want %d",
+							spread, idx, bs, i, got[i], want[i])
+					}
+				}
+			}
+		}
+	}
+}

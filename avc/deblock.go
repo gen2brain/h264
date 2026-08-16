@@ -143,7 +143,7 @@ func far(a, b [2]int16, vlimit int32) bool {
 	return abs32(int32(a[0])-int32(b[0])) >= 4 || abs32(int32(a[1])-int32(b[1])) >= vlimit
 }
 
-func filterLumaNormal(ps []uint8, pOff, pStep int, qs []uint8, qOff, qStep int, bS int32, e *edgeParams) {
+func filterLumaNormal(ps []uint8, pOff, pStep int, qs []uint8, qOff, qStep int, tc0 int32, e *edgeParams) {
 	p0 := int32(ps[pOff])
 	p1 := int32(ps[pOff+pStep])
 	p2 := int32(ps[pOff+2*pStep])
@@ -154,8 +154,6 @@ func filterLumaNormal(ps []uint8, pOff, pStep int, qs []uint8, qOff, qStep int, 
 	if abs32(p0-q0) >= e.alphaY || abs32(p1-p0) >= e.betaY || abs32(q1-q0) >= e.betaY {
 		return
 	}
-
-	tc0 := int32(tc0Table[e.indexAY][bS-1])
 
 	ap := abs32(p2 - p0)
 	aq := abs32(q2 - q0)
@@ -242,6 +240,163 @@ func filterChroma(ps []uint8, pOff, pStep int, qs []uint8, qOff, qStep int, bS i
 	qs[qOff] = uint8(clip1(q0-delta, 255))
 }
 
+// filterLumaEdge filters the sixteen lines of one luma edge.
+func filterLumaEdge(pix []uint8, off, pStep, step int, bs *[4]int32, e *edgeParams) {
+	if e.alphaY == 0 {
+		return
+	}
+
+	k, stride := deblockLumaRowAsm, -pStep
+	if step != 1 {
+		k, stride = deblockLumaColAsm, step
+	}
+
+	if k != nil {
+		tc, strong := rowStrengths(bs, e)
+
+		if !strong {
+			k(pix, off, stride, tc, e.alphaY, e.betaY)
+
+			return
+		}
+
+		s := deblockLumaRowStrongAsm
+		if step != 1 {
+			s = deblockLumaColStrongAsm
+		}
+
+		if s != nil {
+			s(pix, off, stride, e.alphaY, e.betaY)
+
+			return
+		}
+	}
+
+	filterLumaEdgeGo(pix, off, pStep, step, bs, e)
+}
+
+// rowStrengths packs the four groups' tc0 for the kernel, with -1 for a group
+// to leave alone, and reports an edge the kernel does not take.
+func rowStrengths(bs *[4]int32, e *edgeParams) (uint64, bool) {
+	var tc uint64
+
+	strong := false
+
+	for g, bS := range bs {
+		t := uint64(0xffff)
+
+		switch {
+		case bS == 4:
+			strong = true
+		case bS != 0:
+			t = uint64(tc0Table[e.indexAY][bS-1])
+		}
+
+		tc |= t << (16 * g)
+	}
+
+	return tc, strong
+}
+
+func filterLumaEdgeGo(pix []uint8, off, pStep, step int, bs *[4]int32, e *edgeParams) {
+	for g, bS := range bs {
+		if bS == 0 {
+			continue
+		}
+
+		o := off + 4*g*step
+
+		if bS == 4 {
+			for range 4 {
+				filterLumaStrong(pix, o+pStep, pStep, pix, o, -pStep, e)
+
+				o += step
+			}
+
+			continue
+		}
+
+		tc0 := int32(tc0Table[e.indexAY][bS-1])
+
+		for range 4 {
+			filterLumaNormal(pix, o+pStep, pStep, pix, o, -pStep, tc0, e)
+
+			o += step
+		}
+	}
+}
+
+// chromaStrengths packs the tc of each group, -1 for a group to leave alone
+// and -2 for bS four.
+func chromaStrengths(bs *[4]int32, e *edgeParams) uint64 {
+	var tc uint64
+
+	for g, bS := range bs {
+		v := uint64(0xffff)
+
+		switch {
+		case bS == 4:
+			v = 0xfffe
+		case bS != 0:
+			v = uint64(tc0Table[e.indexAC][bS-1] + 1)
+		}
+
+		tc |= v << (16 * g)
+	}
+
+	return tc
+}
+
+// filterChromaEdge is filterLumaEdge for the eight lines of a chroma edge.
+func filterChromaEdge(pix []uint8, off, pStep, step int, bs *[4]int32, e *edgeParams) {
+	if e.alphaC == 0 {
+		return
+	}
+
+	if k := deblockChromaRowAsm; k != nil {
+		stride := -pStep
+		if step != 1 {
+			k = deblockChromaColAsm
+			stride = step
+		}
+
+		k(pix, off, stride, chromaStrengths(bs, e), e.alphaC, e.betaC)
+
+		return
+	}
+
+	filterChromaEdgeGo(pix, off, pStep, step, bs, e)
+}
+
+func filterChromaEdgeGo(pix []uint8, off, pStep, step int, bs *[4]int32, e *edgeParams) {
+	for g, bS := range bs {
+		if bS == 0 {
+			continue
+		}
+
+		o := off + 2*g*step
+
+		for range 2 {
+			filterChroma(pix, o+pStep, pStep, pix, o, -pStep, bS, e)
+
+			o += step
+		}
+	}
+}
+
+// filterLumaLine is one line of a luma edge.
+func filterLumaLine(ps []uint8, pOff, pStep int, qs []uint8, qOff, qStep int,
+	bS int32, e *edgeParams,
+) {
+	if bS == 4 {
+		filterLumaStrong(ps, pOff, pStep, qs, qOff, qStep, e)
+
+		return
+	}
+
+	filterLumaNormal(ps, pOff, pStep, qs, qOff, qStep, int32(tc0Table[e.indexAY][bS-1]), e)
+}
+
 func (d *Decoder) deblockPicture(slices []sliceParams) {
 	for addr := range d.mbWidth * d.mbHeight {
 		sp := &slices[d.mbs[addr].sliceID]
@@ -275,7 +430,8 @@ func (d *Decoder) lumaLine(pl mbLayout, px, py int, ql mbLayout, qx, qy int,
 		return
 	}
 
-	filterLumaNormal(pl.pic.Y, pOff, pStep, ql.pic.Y, qOff, qStep, bS, e)
+	filterLumaNormal(pl.pic.Y, pOff, pStep, ql.pic.Y, qOff, qStep,
+		int32(tc0Table[e.indexAY][bS-1]), e)
 }
 
 func (d *Decoder) chromaLine(pl mbLayout, px, py int, ql mbLayout, qx, qy, comp int,
@@ -312,168 +468,252 @@ func (d *Decoder) deblockMB(addr int32, sp *sliceParams) {
 
 	n := d.neighborsFor(addr, true)
 
-	step8x8 := mb.trans8x8
-	chroma := d.cur.WidthC != 0
-
-	// Every internal edge has this macroblock on both sides, so its filter
-	// parameters are the same for all of them.
-	inner := [3]edgeParams{
-		d.edgeParamsFor(addr, addr, sp, 0),
+	inner := [2]edgeParams{
 		d.edgeParamsFor(addr, addr, sp, 0),
 		d.edgeParamsFor(addr, addr, sp, 1),
 	}
 
-	for _, edge := range []int{0, 4, 8, 12} {
-		if step8x8 && edge%8 != 0 {
+	chroma := d.cur.WidthC != 0
+
+	d.deblockLeftEdge(addr, mb, lay, &n, sp, chroma)
+	d.deblockInner(addr, mb, lay, &inner, chroma, true)
+	d.deblockTopEdge(addr, mb, lay, &n, sp, chroma)
+	d.deblockInner(addr, mb, lay, &inner, chroma, false)
+}
+
+// uniformMotion reports a macroblock coded as one inter partition.
+func uniformMotion(mb *mbInfo) bool {
+	switch mb.typ {
+	case mbTypePSkip, mbTypeP16x16, mbTypeB16x16:
+		return true
+	}
+
+	return false
+}
+
+// deblockInner filters the internal edges of 8.7.1.
+func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, e *[2]edgeParams,
+	chroma, vertical bool,
+) {
+	if mb.cbpLuma == 0 && uniformMotion(mb) {
+		return
+	}
+
+	p := lay.pic
+
+	lp, lline := -1, p.StrideY
+	cp, cline := -1, p.StrideC
+
+	if !vertical {
+		lp, lline = -p.StrideY, 1
+		cp, cline = -p.StrideC, 1
+	}
+
+	base := lay.y*p.StrideY + lay.x
+	cbase := lay.y/2*p.StrideC + lay.x/2
+
+	for edge := 4; edge <= 12; edge += 4 {
+		if mb.trans8x8 && edge != 8 {
 			continue
 		}
 
-		// The strength and the filter parameters change with the 4x4 block, not
-		// with the line, and only a mixed pair puts two macroblocks along one
-		// group of four.
-		split := edge == 0 && d.mbaff && n.pa != mbUnavailable && d.pairField(n.pa) != mb.field
+		var bs [4]int32
+
+		var any int32
 
 		for g := range 4 {
-			step := 4
-			if split {
-				step = 1
+			pBlk, qBlk := blk4x4Idx[g][edge/4-1], blk4x4Idx[g][edge/4]
+			if !vertical {
+				pBlk, qBlk = blk4x4Idx[edge/4-1][g], blk4x4Idx[edge/4][g]
 			}
 
-			for y := g * 4; y < g*4+4; y += step {
-				pAddr, pLay, px, py := addr, lay, edge-1, y
-
-				if edge == 0 {
-					a, _, yW := d.loc(&n, -1, y, 16, 16)
-					if a == mbUnavailable || d.deblockAcross(sp, addr, a) {
-						continue
-					}
-
-					pAddr, pLay, px, py = a, d.layout(a), 15, yW
-				}
-
-				pBlk := blk4x4Idx[py/4][px/4]
-				qBlk := blk4x4Idx[y/4][edge/4]
-
-				bS := d.boundaryStrength(pAddr, addr, &d.mbs[pAddr], mb, pBlk, qBlk, edge == 0, true)
-				if bS == 0 {
-					continue
-				}
-
-				e := &inner[0]
-				if edge == 0 {
-					p := d.edgeParamsFor(pAddr, addr, sp, 0)
-					e = &p
-				}
-
-				for k := range step {
-					d.lumaLine(pLay, px, py+k, lay, edge, y+k, true, bS, e)
-				}
-			}
+			bs[g] = d.boundaryStrength(addr, addr, mb, mb, pBlk, qBlk, false, vertical)
+			any |= bs[g]
 		}
 
-		if edge%8 != 0 || !chroma {
+		if any == 0 {
 			continue
 		}
 
-		ce := edge / 2
+		o := base + edge
+		if !vertical {
+			o = base + edge*p.StrideY
+		}
 
-		for _, comp := range []int{0, 1} {
-			step := 2
-			if split {
-				step = 1
+		filterLumaEdge(p.Y, o, lp, lline, &bs, &e[0])
+
+		if !chroma || edge != 8 {
+			continue
+		}
+
+		co := cbase + 4
+		if !vertical {
+			co = cbase + 4*p.StrideC
+		}
+
+		for comp := range 2 {
+			plane := p.Cb
+			if comp == 1 {
+				plane = p.Cr
 			}
 
-			for i := 0; i < 8; i += step {
-				pAddr, pLay, px, py := addr, lay, ce-1, i
+			filterChromaEdge(plane, co, cp, cline, &bs, &e[comp])
+		}
+	}
+}
 
-				if edge == 0 {
-					a, _, yW := d.loc(&n, -1, i, 8, 8)
-					if a == mbUnavailable || d.deblockAcross(sp, addr, a) {
-						continue
-					}
+// deblockLeftEdge is the vertical macroblock edge of 8.7.1.
+func (d *Decoder) deblockLeftEdge(addr int32, mb *mbInfo, lay mbLayout, n *neighbors,
+	sp *sliceParams, chroma bool,
+) {
+	if d.mbaff && n.pa != mbUnavailable && d.pairField(n.pa) != mb.field {
+		d.deblockLeftSplit(addr, mb, lay, n, sp, chroma)
 
-					pAddr, pLay, px, py = a, d.layout(a), 7, yW
-				}
+		return
+	}
 
-				pBlk := blk4x4Idx[py*2/4][px*2/4]
-				qBlk := blk4x4Idx[i*2/4][edge/4]
+	a, _, _ := d.loc(n, -1, 0, 16, 16)
+	if a == mbUnavailable || d.deblockAcross(sp, addr, a) {
+		return
+	}
 
-				bS := d.boundaryStrength(pAddr, addr, &d.mbs[pAddr], mb, pBlk, qBlk, edge == 0, true)
-				if bS == 0 {
-					continue
-				}
+	pLay := d.layout(a)
 
-				e := &inner[1+comp]
-				if edge == 0 {
-					p := d.edgeParamsFor(pAddr, addr, sp, comp)
-					e = &p
-				}
+	q, pp := lay.pic, pLay.pic
+	pmb := &d.mbs[a]
 
-				for k := range step {
-					d.chromaLine(pLay, px, py+k, lay, ce, i+k, comp, true, bS, e)
-				}
+	e := [2]edgeParams{
+		d.edgeParamsFor(a, addr, sp, 0),
+		d.edgeParamsFor(a, addr, sp, 1),
+	}
+
+	qBase := lay.y*q.StrideY + lay.x
+	pBase := pLay.y*pp.StrideY + pLay.x + 15
+
+	qc := lay.y/2*q.StrideC + lay.x/2
+	pc := pLay.y/2*pp.StrideC + pLay.x/2 + 7
+
+	var bs [4]int32
+
+	var any int32
+
+	for g := range 4 {
+		bs[g] = d.boundaryStrength(a, addr, pmb, mb, blk4x4Idx[g][3], blk4x4Idx[g][0], true, true)
+		any |= bs[g]
+	}
+
+	if any == 0 {
+		return
+	}
+
+	if pp != q || pBase != qBase-1 || pc != qc-1 {
+		d.deblockLeftLines(&bs, pLay, lay, &e, chroma)
+
+		return
+	}
+
+	filterLumaEdge(q.Y, qBase, -1, q.StrideY, &bs, &e[0])
+
+	if !chroma {
+		return
+	}
+
+	for comp := range 2 {
+		plane := q.Cb
+		if comp == 1 {
+			plane = q.Cr
+		}
+
+		filterChromaEdge(plane, qc, -1, q.StrideC, &bs, &e[comp])
+	}
+}
+
+// deblockLeftLines is the left edge where the two sides do not share a plane.
+func (d *Decoder) deblockLeftLines(bs *[4]int32, pLay, qLay mbLayout, e *[2]edgeParams,
+	chroma bool,
+) {
+	pp, q := pLay.pic, qLay.pic
+
+	pBase := pLay.y*pp.StrideY + pLay.x + 15
+	qBase := qLay.y*q.StrideY + qLay.x
+
+	pc := pLay.y/2*pp.StrideC + pLay.x/2 + 7
+	qc := qLay.y/2*q.StrideC + qLay.x/2
+
+	for g, bS := range bs {
+		if bS == 0 {
+			continue
+		}
+
+		for k := range 4 {
+			y := 4*g + k
+			filterLumaLine(pp.Y, pBase+y*pp.StrideY, -1, q.Y, qBase+y*q.StrideY, 1, bS, &e[0])
+		}
+
+		if !chroma {
+			continue
+		}
+
+		for comp := range 2 {
+			pl, ql := pp.Cb, q.Cb
+			if comp == 1 {
+				pl, ql = pp.Cr, q.Cr
+			}
+
+			for k := range 2 {
+				y := 2*g + k
+				filterChroma(pl, pc+y*pp.StrideC, -1, ql, qc+y*q.StrideC, 1, bS, &e[comp])
 			}
 		}
 	}
-
-	d.deblockHorizontal(addr, mb, lay, &n, sp, &inner, step8x8, chroma)
 }
 
-func (d *Decoder) deblockHorizontal(addr int32, mb *mbInfo, lay mbLayout, n *neighbors,
-	sp *sliceParams, inner *[3]edgeParams, step8x8, chroma bool,
+// deblockLeftSplit is the left edge of a mixed macroblock pair.
+func (d *Decoder) deblockLeftSplit(addr int32, mb *mbInfo, lay mbLayout, n *neighbors,
+	sp *sliceParams, chroma bool,
 ) {
-	for _, edge := range []int{0, 4, 8, 12} {
-		if step8x8 && edge%8 != 0 {
+	for y := range 16 {
+		a, _, yW := d.loc(n, -1, y, 16, 16)
+		if a == mbUnavailable || d.deblockAcross(sp, addr, a) {
 			continue
 		}
 
-		if edge == 0 {
-			d.deblockTopEdge(addr, mb, lay, n, sp, chroma)
-
+		bS := d.boundaryStrength(a, addr, &d.mbs[a], mb, blk4x4Idx[yW/4][3], blk4x4Idx[y/4][0],
+			true, true)
+		if bS == 0 {
 			continue
 		}
 
-		e := &inner[0]
+		e := d.edgeParamsFor(a, addr, sp, 0)
 
-		for x := 0; x < 16; x += 4 {
-			pBlk := blk4x4Idx[edge/4-1][x/4]
-			qBlk := blk4x4Idx[edge/4][x/4]
+		d.lumaLine(d.layout(a), 15, yW, lay, 0, y, true, bS, &e)
+	}
 
-			bS := d.boundaryStrength(addr, addr, mb, mb, pBlk, qBlk, false, false)
+	if !chroma {
+		return
+	}
+
+	for comp := range 2 {
+		for i := range 8 {
+			a, _, yW := d.loc(n, -1, i, 8, 8)
+			if a == mbUnavailable || d.deblockAcross(sp, addr, a) {
+				continue
+			}
+
+			bS := d.boundaryStrength(a, addr, &d.mbs[a], mb, blk4x4Idx[yW/2][3],
+				blk4x4Idx[i/2][0], true, true)
 			if bS == 0 {
 				continue
 			}
 
-			for k := range 4 {
-				d.lumaLine(lay, x+k, edge-1, lay, x+k, edge, false, bS, e)
-			}
-		}
+			e := d.edgeParamsFor(a, addr, sp, comp)
 
-		if edge != 8 || !chroma {
-			continue
-		}
-
-		for _, comp := range []int{0, 1} {
-			ce := &inner[1+comp]
-
-			for x := 0; x < 8; x += 2 {
-				pBlk := blk4x4Idx[1][x*2/4]
-				qBlk := blk4x4Idx[2][x*2/4]
-
-				bS := d.boundaryStrength(addr, addr, mb, mb, pBlk, qBlk, false, false)
-				if bS == 0 {
-					continue
-				}
-
-				for k := range 2 {
-					d.chromaLine(lay, x+k, 3, lay, x+k, 4, comp, false, bS, ce)
-				}
-			}
+			d.chromaLine(d.layout(a), 7, yW, lay, 0, i, comp, true, bS, &e)
 		}
 	}
 }
 
-// deblockTopEdge is the macroblock edge of 8.7.1.
+// deblockTopEdge is the horizontal macroblock edge of 8.7.1.
 func (d *Decoder) deblockTopEdge(addr int32, mb *mbInfo, lay mbLayout, n *neighbors,
 	sp *sliceParams, chroma bool,
 ) {
@@ -511,40 +751,74 @@ func (d *Decoder) deblockTopEdge(addr int32, mb *mbInfo, lay mbLayout, n *neighb
 func (d *Decoder) deblockAgainst(addr int32, mb *mbInfo, pAddr int32, pLay, qLay mbLayout,
 	sp *sliceParams, chroma bool,
 ) {
-	e := d.edgeParamsFor(pAddr, addr, sp, 0)
+	pp, q := pLay.pic, qLay.pic
+	pmb := &d.mbs[pAddr]
 
-	for x := 0; x < 16; x += 4 {
-		pBlk := blk4x4Idx[3][x/4]
-		qBlk := blk4x4Idx[0][x/4]
+	e := [2]edgeParams{
+		d.edgeParamsFor(pAddr, addr, sp, 0),
+		d.edgeParamsFor(pAddr, addr, sp, 1),
+	}
 
-		bS := d.boundaryStrength(pAddr, addr, &d.mbs[pAddr], mb, pBlk, qBlk, true, false)
-		if bS == 0 {
+	pBase := (pLay.y+15)*pp.StrideY + pLay.x
+	qBase := qLay.y*q.StrideY + qLay.x
+
+	pc := (pLay.y/2+7)*pp.StrideC + pLay.x/2
+	qc := qLay.y/2*q.StrideC + qLay.x/2
+
+	var bs [4]int32
+
+	var any int32
+
+	for g := range 4 {
+		bs[g] = d.boundaryStrength(pAddr, addr, pmb, mb, blk4x4Idx[3][g], blk4x4Idx[0][g],
+			true, false)
+		any |= bs[g]
+	}
+
+	if any == 0 {
+		return
+	}
+
+	if pp == q {
+		filterLumaEdge(q.Y, qBase, -q.StrideY, 1, &bs, &e[0])
+
+		if chroma {
+			for comp := range 2 {
+				plane := q.Cb
+				if comp == 1 {
+					plane = q.Cr
+				}
+
+				filterChromaEdge(plane, qc, -q.StrideC, 1, &bs, &e[comp])
+			}
+		}
+
+		return
+	}
+
+	for g := range 4 {
+		if bs[g] == 0 {
 			continue
 		}
 
 		for k := range 4 {
-			d.lumaLine(pLay, x+k, 15, qLay, x+k, 0, false, bS, &e)
+			x := 4*g + k
+			filterLumaLine(pp.Y, pBase+x, -pp.StrideY, q.Y, qBase+x, q.StrideY, bs[g], &e[0])
 		}
-	}
 
-	if !chroma {
-		return
-	}
+		if !chroma {
+			continue
+		}
 
-	for _, comp := range []int{0, 1} {
-		ce := d.edgeParamsFor(pAddr, addr, sp, comp)
-
-		for x := 0; x < 8; x += 2 {
-			pBlk := blk4x4Idx[3][x*2/4]
-			qBlk := blk4x4Idx[0][x*2/4]
-
-			bS := d.boundaryStrength(pAddr, addr, &d.mbs[pAddr], mb, pBlk, qBlk, true, false)
-			if bS == 0 {
-				continue
+		for comp := range 2 {
+			pl, ql := pp.Cb, q.Cb
+			if comp == 1 {
+				pl, ql = pp.Cr, q.Cr
 			}
 
 			for k := range 2 {
-				d.chromaLine(pLay, x+k, 7, qLay, x+k, 0, comp, false, bS, &ce)
+				x := 2*g + k
+				filterChroma(pl, pc+x, -pp.StrideC, ql, qc+x, q.StrideC, bs[g], &e[comp])
 			}
 		}
 	}
