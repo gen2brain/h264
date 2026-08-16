@@ -101,3 +101,237 @@ func TestMcCopyAsm(t *testing.T) {
 		}
 	}
 }
+
+// tapSizes is every luma partition size 8.4.2.2.1 can ask a tap kernel for.
+var tapSizes = [][2]int{
+	{4, 4}, {4, 8}, {8, 4}, {8, 8}, {8, 16}, {16, 8}, {16, 16}, {4, 16}, {16, 4},
+}
+
+// tapSource fills a reference with the pattern kind, the extremes chosen to
+// drive the six-tap past both ends of the range so the saturation is covered.
+func tapSource(dst []uint8, kind int, rng *rand.Rand) {
+	for i := range dst {
+		switch kind {
+		case 0:
+			dst[i] = uint8(rng.UintN(256))
+		case 1:
+			dst[i] = uint8(255 * (i % 2))
+		case 2:
+			dst[i] = uint8(255 * ((i / 3) % 2))
+		case 3:
+			if i%5 == 0 {
+				dst[i] = 255
+			} else {
+				dst[i] = 0
+			}
+		default:
+			dst[i] = 255 - uint8(255*(i%2))
+		}
+	}
+}
+
+func TestMcTapHAsm(t *testing.T) {
+	if mcTapHAsm == nil {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(9, 10))
+
+	const (
+		stride    = 40
+		srcStride = 37
+		srcOff    = 3*srcStride + 5
+	)
+
+	src := make([]uint8, srcStride*48)
+
+	for kind := range 5 {
+		tapSource(src, kind, rng)
+
+		for _, s := range tapSizes {
+			w, h := s[0], s[1]
+
+			for _, avg := range []int{-1, 0, 1} {
+				for _, off := range []int{0, 1, stride + 3} {
+					want := make([]uint8, stride*48)
+					got := make([]uint8, stride*48)
+
+					for i := range want {
+						want[i] = 0xa5
+						got[i] = 0xa5
+					}
+
+					mcTapH(want, off, stride, src, srcOff, srcStride, w, h, avg, 255)
+					mcTapHAsm(got, off, stride, src, srcOff, srcStride, w, h, avg)
+
+					for i := range want {
+						if want[i] != got[i] {
+							t.Fatalf("kind %d %dx%d avg %d off %d: byte %d is %d, want %d",
+								kind, w, h, avg, off, i, got[i], want[i])
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestMcTapVAsm(t *testing.T) {
+	if mcTapVAsm == nil {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(11, 12))
+
+	const (
+		stride    = 40
+		srcStride = 37
+		srcOff    = 3*srcStride + 5
+	)
+
+	src := make([]uint8, srcStride*48)
+
+	for kind := range 5 {
+		tapSource(src, kind, rng)
+
+		for _, s := range tapSizes {
+			w, h := s[0], s[1]
+
+			for _, avg := range []int{-1, 0, 1} {
+				for _, off := range []int{0, 1, stride + 3} {
+					want := make([]uint8, stride*48)
+					got := make([]uint8, stride*48)
+
+					for i := range want {
+						want[i] = 0xa5
+						got[i] = 0xa5
+					}
+
+					mcTapV(want, off, stride, src, srcOff, srcStride, w, h, avg, 255)
+					mcTapVAsm(got, off, stride, src, srcOff, srcStride, w, h, avg)
+
+					for i := range want {
+						if want[i] != got[i] {
+							t.Fatalf("kind %d %dx%d avg %d off %d: byte %d is %d, want %d",
+								kind, w, h, avg, off, i, got[i], want[i])
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestMcDiagAsm(t *testing.T) {
+	if mcDiagAsm == nil {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(13, 14))
+
+	const (
+		stride    = 40
+		srcStride = 37
+		srcOff    = 3*srcStride + 5
+	)
+
+	src := make([]uint8, srcStride*48)
+
+	for kind := range 5 {
+		tapSource(src, kind, rng)
+
+		for _, s := range tapSizes {
+			w, h := s[0], s[1]
+
+			for _, fx := range []int{1, 3} {
+				for _, fy := range []int{1, 3} {
+					for _, off := range []int{0, 1, stride + 3} {
+						want := make([]uint8, stride*48)
+						got := make([]uint8, stride*48)
+
+						for i := range want {
+							want[i] = 0xa5
+							got[i] = 0xa5
+						}
+
+						mcDiag(want, off, stride, src, srcOff, srcStride, w, h, fx, fy, 255)
+						mcDiagAsm(got, off, stride, src, srcOff, srcStride, w, h, fx>>1, fy>>1)
+
+						for i := range want {
+							if want[i] != got[i] {
+								t.Fatalf("kind %d %dx%d fx %d fy %d off %d: byte %d is %d, want %d",
+									kind, w, h, fx, fy, off, i, got[i], want[i])
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestMcTapHVAsm(t *testing.T) {
+	if mcTapHVAsm == nil {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(15, 16))
+
+	const (
+		stride    = 40
+		srcStride = 37
+		srcOff    = 3*srcStride + 5
+	)
+
+	src := make([]uint8, srcStride*48)
+
+	var sc mcScratch
+
+	for kind := range 5 {
+		tapSource(src, kind, rng)
+
+		for _, s := range tapSizes {
+			w, h := s[0], s[1]
+
+			for _, fx := range []int{1, 2, 3} {
+				for _, fy := range []int{1, 2, 3} {
+					if fx != 2 && fy != 2 {
+						continue
+					}
+
+					for _, off := range []int{0, 1, stride + 3} {
+						want := make([]uint8, stride*48)
+						got := make([]uint8, stride*48)
+
+						for i := range want {
+							want[i] = 0xa5
+							got[i] = 0xa5
+						}
+
+						mcTapHV(want, off, stride, src, srcOff, srcStride, w, h, fx, fy, 255)
+
+						part := sc.part[:]
+
+						switch {
+						case fx == 2 && fy == 2:
+							part = nil
+						case fx == 2:
+							mcTapHAsm(part, 0, w, src, srcOff+(fy>>1)*srcStride, srcStride, w, h, -1)
+						default:
+							mcTapVAsm(part, 0, w, src, srcOff+(fx>>1), srcStride, w, h, -1)
+						}
+
+						mcTapHVAsm(got, off, stride, src, srcOff, srcStride, sc.inter[:], part, w, h)
+
+						for i := range want {
+							if want[i] != got[i] {
+								t.Fatalf("kind %d %dx%d fx %d fy %d off %d: byte %d is %d, want %d",
+									kind, w, h, fx, fy, off, i, got[i], want[i])
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

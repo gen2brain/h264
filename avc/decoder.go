@@ -254,6 +254,11 @@ type Decoder struct {
 
 	curHeader SliceHeader
 
+	mc    mcScratch
+	mcTmp [16 * 16]uint8
+	mcB0  [16 * 16]uint8
+	mcB1  [16 * 16]uint8
+
 	cb getBits
 	ca cabac
 }

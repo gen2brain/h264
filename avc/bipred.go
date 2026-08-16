@@ -116,7 +116,7 @@ func (d *Decoder) predictPart(addr int32, x, y, w, h int, m mvInfo) {
 		return
 	}
 
-	var b0, b1 [16 * 16]uint8
+	b0, b1 := &d.mcB0, &d.mcB1
 
 	d.predictLuma(r0, b0[:], 0, w, x, y, w, h, m.mv[0])
 	d.predictLuma(r1, b1[:], 0, w, x, y, w, h, m.mv[1])

@@ -21,6 +21,14 @@ func tap6(a, b, c, d, e, f int32) int32 {
 	return a - 5*b + 20*c + 20*d - 5*e + f
 }
 
+// mcScratch is the padded block and the two-dimensional intermediate of
+// 8.4.2.2.1. The decoder owns it so that neither escapes into a kernel call.
+type mcScratch struct {
+	pad   [21 * 21]uint8
+	inter [21 * 16]int16
+	part  [16 * 16]uint8
+}
+
 // emulate is the sample repetition of 8.4.2.2.1.
 func emulate[P pixel](dst []P, dstStride int, src []P, srcStride, picW, picH, x, y, w, h int) {
 	for j := range h {
@@ -35,7 +43,7 @@ func emulate[P pixel](dst []P, dstStride int, src []P, srcStride, picW, picH, x,
 }
 
 // predLuma is 8.4.2.2.1.
-func predLuma[P pixel](dst []P, off, stride int, ref []P, refStride, picW, picH,
+func predLuma(sc *mcScratch, dst []uint8, off, stride int, ref []uint8, refStride, picW, picH,
 	x, y, fx, fy, w, h int, maxVal int32,
 ) {
 	var lx, rx, ly, ry int
@@ -51,25 +59,60 @@ func predLuma[P pixel](dst []P, off, stride int, ref []P, refStride, picW, picH,
 	src, srcOff, srcStride := ref, y*refStride+x, refStride
 
 	if !mcInterior(x-lx, y-ly, w+lx+rx, h+ly+ry, picW, picH) {
-		var buf [21 * 21]P
-
 		bw := w + lx + rx
 
-		emulate(buf[:], bw, ref, refStride, picW, picH, x-lx, y-ly, bw, h+ly+ry)
+		emulate(sc.pad[:], bw, ref, refStride, picW, picH, x-lx, y-ly, bw, h+ly+ry)
 
-		src, srcOff, srcStride = buf[:], ly*bw+lx, bw
+		src, srcOff, srcStride = sc.pad[:], ly*bw+lx, bw
 	}
 
 	switch {
 	case fx == 0 && fy == 0:
 		mcCopy(dst, off, stride, src, srcOff, srcStride, w, h)
 	case fy == 0:
+		if mcTapHAsm != nil && maxVal == 255 {
+			mcTapHAsm(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fx))
+
+			return
+		}
+
 		mcTapH(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fx), maxVal)
 	case fx == 0:
+		if mcTapVAsm != nil && maxVal == 255 {
+			mcTapVAsm(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fy))
+
+			return
+		}
+
 		mcTapV(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fy), maxVal)
 	case fx == 2 || fy == 2:
+		if mcTapHVAsm != nil && maxVal == 255 {
+			// The four positions beside the centre average it with a half
+			// sample the one dimensional kernels already produce.
+			part := sc.part[:]
+
+			switch {
+			case fx == 2 && fy == 2:
+				part = nil
+			case fx == 2:
+				mcTapHAsm(part, 0, w, src, srcOff+(fy>>1)*srcStride, srcStride, w, h, -1)
+			default:
+				mcTapVAsm(part, 0, w, src, srcOff+(fx>>1), srcStride, w, h, -1)
+			}
+
+			mcTapHVAsm(dst, off, stride, src, srcOff, srcStride, sc.inter[:], part, w, h)
+
+			return
+		}
+
 		mcTapHV(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
 	default:
+		if mcDiagAsm != nil && maxVal == 255 {
+			mcDiagAsm(dst, off, stride, src, srcOff, srcStride, w, h, fx>>1, fy>>1)
+
+			return
+		}
+
 		mcDiag(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
 	}
 }
@@ -92,7 +135,7 @@ func mcCopy[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h 
 }
 
 // mcTapH and mcTapV are the six-tap half-sample filter of 8.4.2.2.1.
-func mcTapH[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h, avg int,
+func mcTapH(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h, avg int,
 	maxVal int32,
 ) {
 	for j := range h {
@@ -110,12 +153,12 @@ func mcTapH[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h,
 				v = (v + int32(src[k+avg]) + 1) >> 1
 			}
 
-			row[i] = P(v)
+			row[i] = uint8(v)
 		}
 	}
 }
 
-func mcTapV[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h, avg int,
+func mcTapV(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h, avg int,
 	maxVal int32,
 ) {
 	s2 := 2 * srcStride
@@ -136,13 +179,13 @@ func mcTapV[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h,
 				v = (v + int32(src[k+avg*srcStride]) + 1) >> 1
 			}
 
-			row[i] = P(v)
+			row[i] = uint8(v)
 		}
 	}
 }
 
 // mcDiag is the diagonal quarter-sample positions of 8.4.2.2.1.
-func mcDiag[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h, fx, fy int,
+func mcDiag(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h, fx, fy int,
 	maxVal int32,
 ) {
 	dx, dy := fx>>1, fy>>1
@@ -166,13 +209,13 @@ func mcDiag[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h,
 			ver := clip1((tap6(int32(src[m-s2]), int32(src[m-srcStride]), int32(src[m]),
 				int32(src[m+srcStride]), int32(src[m+s2]), int32(src[m+s3]))+16)>>5, maxVal)
 
-			row[i] = P((hor + ver + 1) >> 1)
+			row[i] = uint8((hor + ver + 1) >> 1)
 		}
 	}
 }
 
 // mcTapHV is the centre position of 8.4.2.2.1.
-func mcTapHV[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h, fx, fy int,
+func mcTapHV(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h, fx, fy int,
 	maxVal int32,
 ) {
 	var inter [21 * 16]int32
@@ -211,14 +254,14 @@ func mcTapHV[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h
 		switch {
 		case fx == 2 && fy == 2:
 			for i := range w {
-				row[i] = P(mid[i])
+				row[i] = uint8(mid[i])
 			}
 		case fx == 2:
 			q := (j + 2 + (fy >> 1)) * w
 
 			for i := range w {
 				hor := clip1((inter[q+i]+16)>>5, maxVal)
-				row[i] = P((hor + mid[i] + 1) >> 1)
+				row[i] = uint8((hor + mid[i] + 1) >> 1)
 			}
 		default:
 			b := srcOff + j*srcStride + (fx >> 1)
@@ -229,7 +272,7 @@ func mcTapHV[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h
 				ver := clip1((tap6(int32(src[m-s2]), int32(src[m-srcStride]), int32(src[m]),
 					int32(src[m+srcStride]), int32(src[m+s2]), int32(src[m+s3]))+16)>>5, maxVal)
 
-				row[i] = P((ver + mid[i] + 1) >> 1)
+				row[i] = uint8((ver + mid[i] + 1) >> 1)
 			}
 		}
 	}

@@ -458,7 +458,7 @@ func (d *Decoder) predictLuma(r refPic, dst []uint8, off, stride, x, y, w, h int
 
 	fx, fy := int(mv[0]&3), int(mv[1]&3)
 
-	predLuma(dst, off, stride, ref.Y, ref.StrideY, ref.Width, ref.Height,
+	predLuma(&d.mc, dst, off, stride, ref.Y, ref.StrideY, ref.Width, ref.Height,
 		sx, sy, fx, fy, w, h, d.maxY)
 }
 
@@ -538,7 +538,7 @@ func (d *Decoder) motionCompensate(r refPic, x, y, w, h int, mv [2]int16, refIdx
 	if wt == nil || identityWeight(wt.lumaWeight, wt.lumaOffset, d.lumaDenom) {
 		d.predictLuma(r, cur.Y, py*cur.StrideY+px, cur.StrideY, x, y, w, h, mv)
 	} else {
-		var tmp [16 * 16]uint8
+		tmp := &d.mcTmp
 
 		d.predictLuma(r, tmp[:], 0, w, x, y, w, h, mv)
 		applyWeight(cur.Y, py*cur.StrideY+px, cur.StrideY, tmp[:], w, h,
@@ -564,7 +564,7 @@ func (d *Decoder) motionCompensate(r refPic, x, y, w, h int, mv [2]int16, refIdx
 			continue
 		}
 
-		var tmp [16 * 16]uint8
+		tmp := &d.mcTmp
 
 		d.predictChroma(r, tmp[:], 0, cw, x, y, w, h, mv, comp)
 		applyWeight(dst, cyp*cur.StrideC+cxp, cur.StrideC, tmp[:], cw, ch,

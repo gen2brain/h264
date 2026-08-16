@@ -3,6 +3,21 @@ package avc
 // mcCopy8Asm is the integer-position case of 8.4.2.2.1 for eight-bit samples.
 var mcCopy8Asm func(dst []uint8, dstStride int, src []uint8, srcStride, w, h int)
 
+// mcTapHAsm and mcTapVAsm are the six-tap half-sample filter of 8.4.2.2.1,
+// averaged with the integer sample at avg when that is not negative.
+var (
+	mcTapHAsm func(dst []uint8, dstOff, dstStride int, src []uint8, srcOff, srcStride, w, h, avg int)
+	mcTapVAsm func(dst []uint8, dstOff, dstStride int, src []uint8, srcOff, srcStride, w, h, avg int)
+)
+
+// mcDiagAsm is the diagonal quarter-sample positions of 8.4.2.2.1.
+var mcDiagAsm func(dst []uint8, dstOff, dstStride int, src []uint8, srcOff, srcStride, w, h, dx, dy int)
+
+// mcTapHVAsm is the centre position of 8.4.2.2.1, averaged with part when the
+// position beside the centre asks for it.
+var mcTapHVAsm func(dst []uint8, dstOff, dstStride int, src []uint8, srcOff, srcStride int,
+	inter []int16, part []uint8, w, h int)
+
 // deblockLumaRowAsm and deblockLumaColAsm are the bS below four filter of
 // 8.7.2.3 over one edge, between rows and between columns.
 var (
