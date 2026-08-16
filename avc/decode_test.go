@@ -41,11 +41,52 @@ func planarYUV(p *Picture) []byte {
 	return out
 }
 
-func decodeStream(data []byte) ([]byte, error) {
-	return decodeStreamWith(data, nil)
+// rawPixFmt names the FFmpeg rawvideo format that planarYUV writes.
+func rawPixFmt(p *Picture) string {
+	name := [4]string{"gray", "yuv420p", "yuv422p", "yuv444p"}[p.ChromaFormat]
+
+	if p.BitDepth > 8 {
+		return fmt.Sprintf("%s%dle", name, p.BitDepth)
+	}
+
+	return name
 }
 
-func decodeStreamWith(data []byte, cfg func(*Decoder)) (out []byte, err error) {
+// planarAs writes the picture in the layout a conformance manifest declares.
+// A monochrome vector is reconstructed into 4:2:0 with neutral chroma, which
+// is what the reference file holds.
+func planarAs(p *Picture, format string) []byte {
+	out := planarYUV(p)
+
+	if p.WidthC != 0 || format == "" || strings.HasPrefix(format, "gray") {
+		return out
+	}
+
+	sx, sy := 2, 2
+
+	switch {
+	case strings.HasPrefix(format, "yuv422"):
+		sy = 1
+	case strings.HasPrefix(format, "yuv444"):
+		sx, sy = 1, 1
+	}
+
+	neutral := bytes.Repeat([]byte{0x80}, (p.CropW/sx)*(p.CropH/sy))
+
+	return append(out, append(neutral, neutral...)...)
+}
+
+func decodeStream(data []byte) ([]byte, error) {
+	out, _, err := decodeStreamFmt(data)
+
+	return out, err
+}
+
+func decodeStreamFmt(data []byte) ([]byte, string, error) {
+	return decodeStreamAs(data, "")
+}
+
+func decodeStreamAs(data []byte, format string) (out []byte, pixFmt string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panic: %v", r)
@@ -54,31 +95,35 @@ func decodeStreamWith(data []byte, cfg func(*Decoder)) (out []byte, err error) {
 
 	var d Decoder
 
-	if cfg != nil {
-		cfg(&d)
+	add := func(p *Picture) {
+		if pixFmt == "" {
+			pixFmt = rawPixFmt(p)
+		}
+
+		out = append(out, planarAs(p, format)...)
 	}
 
 	for _, nal := range SplitAnnexB(data) {
 		pics, err := d.DecodeNAL(nal)
 		if err != nil {
-			return out, err
+			return out, pixFmt, err
 		}
 
 		for _, p := range pics {
-			out = append(out, planarYUV(p)...)
+			add(p)
 		}
 	}
 
 	for _, p := range d.Flush() {
-		out = append(out, planarYUV(p)...)
+		add(p)
 	}
 
-	return out, nil
+	return out, pixFmt, nil
 }
 
 // ffmpegYUV is the reference reconstruction, with the loop filter left on or
 // off to match what this decoder has implemented.
-func ffmpegYUV(t *testing.T, path string, deblock bool) []byte {
+func ffmpegYUV(t *testing.T, path, pixFmt string, deblock bool) []byte {
 	t.Helper()
 
 	args := []string{"-hide_banner", "-loglevel", "error"}
@@ -86,7 +131,16 @@ func ffmpegYUV(t *testing.T, path string, deblock bool) []byte {
 		args = append(args, "-skip_loop_filter", "all")
 	}
 
-	args = append(args, "-i", path, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-")
+	args = append(args, "-i", path)
+
+	// FFmpeg reconstructs a monochrome stream into 4:2:0 with neutral chroma,
+	// and asking swscale for gray rescales the luma to full range. Taking the
+	// plane leaves the samples alone.
+	if strings.HasPrefix(pixFmt, "gray") {
+		args = append(args, "-vf", "extractplanes=y")
+	}
+
+	args = append(args, "-f", "rawvideo", "-pix_fmt", pixFmt, "-")
 
 	var stdout bytes.Buffer
 
@@ -135,7 +189,7 @@ func TestDecodeIntraCAVLC(t *testing.T) {
 			continue
 		}
 
-		got, err := decodeStream(data)
+		got, pixFmt, err := decodeStreamFmt(data)
 
 		switch {
 		case errors.Is(err, ErrUnsupported):
@@ -161,7 +215,7 @@ func TestDecodeIntraCAVLC(t *testing.T) {
 			continue
 		}
 
-		want := ffmpegYUV(t, path, true)
+		want := ffmpegYUV(t, path, pixFmt, true)
 		if len(want) == 0 {
 			continue
 		}
@@ -247,6 +301,7 @@ var conformanceSuites = []conformanceSuite{
 type conformanceVector struct {
 	Name   string `json:"name"`
 	Input  string `json:"input_file"`
+	Format string `json:"output_format"`
 	Result string `json:"result"`
 }
 
@@ -272,7 +327,7 @@ func runConformance(t *testing.T, s conformanceSuite, roots []string) {
 			continue
 		}
 
-		out, err := decodeStream(data)
+		out, _, err := decodeStreamAs(data, v.Format)
 
 		switch {
 		case errors.Is(err, ErrUnsupported):
@@ -467,14 +522,14 @@ func TestSeedAgainstFFmpeg(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		got, err := decodeStream(data)
+		got, pixFmt, err := decodeStreamFmt(data)
 		if err != nil {
 			t.Errorf("%s: decode: %v", name, err)
 
 			continue
 		}
 
-		want := ffmpegYUV(t, path, true)
+		want := ffmpegYUV(t, path, pixFmt, true)
 		if len(want) == 0 {
 			t.Errorf("%s: ffmpeg produced nothing", name)
 
