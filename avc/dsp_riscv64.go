@@ -35,6 +35,12 @@ func mcDiag8RVV(dst *uint8, dstStride int, src *uint8, srcStride, w, h, dx, dy i
 //go:noescape
 func mcTapHV8RVV(dst *uint8, dstStride int, src *uint8, srcStride int, inter *int16, avg *uint8, w, h int)
 
+//go:noescape
+func mcChroma8RVV(dst *uint8, dstStride int, src *uint8, srcStride, w, h, fx, fy int)
+
+//go:noescape
+func mcLinear8RVV(dst *uint8, dstStride int, src *uint8, srcStride, step, w, h, f int)
+
 func dspInit() {
 	mcCopy8Asm = func(dst []uint8, dstStride int, src []uint8, srcStride, w, h int) {
 		mcCopy8RVV(&dst[0], dstStride, &src[0], srcStride, w, h)
@@ -61,6 +67,14 @@ func dspInit() {
 		}
 
 		mcTapHV8RVV(&dst[dstOff], dstStride, &src[srcOff], srcStride, &inter[0], p, w, h)
+	}
+
+	mcChromaAsm = func(dst []uint8, dstOff, dstStride int, src []uint8, srcOff, srcStride, w, h, fx, fy int) {
+		mcChroma8RVV(&dst[dstOff], dstStride, &src[srcOff], srcStride, w, h, fx, fy)
+	}
+
+	mcLinearAsm = func(dst []uint8, dstOff, dstStride int, src []uint8, srcOff, srcStride, step, w, h, f int) {
+		mcLinear8RVV(&dst[dstOff], dstStride, &src[srcOff], srcStride, step, w, h, f)
 	}
 
 	deblockLumaRowAsm = func(pix []uint8, off, stride int, tc0 uint64, alpha, beta int32) {

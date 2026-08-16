@@ -335,3 +335,69 @@ func TestMcTapHVAsm(t *testing.T) {
 		}
 	}
 }
+
+// chromaSizes is every chroma block size 8.4.2.2.2 can ask a kernel for.
+var chromaSizes = [][2]int{
+	{2, 2}, {2, 4}, {4, 2}, {4, 4}, {4, 8}, {8, 4}, {8, 8}, {2, 8}, {8, 2},
+}
+
+func TestMcChromaAsm(t *testing.T) {
+	if mcChromaAsm == nil || mcLinearAsm == nil {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(17, 18))
+
+	const (
+		stride    = 40
+		srcStride = 37
+		srcOff    = 3*srcStride + 5
+	)
+
+	src := make([]uint8, srcStride*48)
+
+	for kind := range 5 {
+		tapSource(src, kind, rng)
+
+		for _, s := range chromaSizes {
+			w, h := s[0], s[1]
+
+			for fy := range 8 {
+				for fx := range 8 {
+					if fx == 0 && fy == 0 {
+						continue
+					}
+
+					for _, off := range []int{0, 1, stride + 3} {
+						want := make([]uint8, stride*48)
+						got := make([]uint8, stride*48)
+
+						for i := range want {
+							want[i] = 0xa5
+							got[i] = 0xa5
+						}
+
+						switch {
+						case fy == 0:
+							mcLinear(want, off, stride, src, srcOff, srcStride, 1, w, h, fx)
+							mcLinearAsm(got, off, stride, src, srcOff, srcStride, 1, w, h, fx)
+						case fx == 0:
+							mcLinear(want, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
+							mcLinearAsm(got, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
+						default:
+							mcChroma(want, off, stride, src, srcOff, srcStride, w, h, fx, fy)
+							mcChromaAsm(got, off, stride, src, srcOff, srcStride, w, h, fx, fy)
+						}
+
+						for i := range want {
+							if want[i] != got[i] {
+								t.Fatalf("kind %d %dx%d fx %d fy %d off %d: byte %d is %d, want %d",
+									kind, w, h, fx, fy, off, i, got[i], want[i])
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

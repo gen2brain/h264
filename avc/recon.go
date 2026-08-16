@@ -490,7 +490,7 @@ func (d *Decoder) predictChroma(r refPic, dst []uint8, off, stride, x, y, w, h i
 
 	cw, ch := w>>d.subWShift, h>>d.subHShift
 
-	predChroma(dst, off, stride, src, ref.StrideC, ref.WidthC, ref.HeightC,
+	predChroma(&d.mc, dst, off, stride, src, ref.StrideC, ref.WidthC, ref.HeightC,
 		sx, sy, fx, fy, cw, ch)
 }
 

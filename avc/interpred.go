@@ -25,6 +25,7 @@ func tap6(a, b, c, d, e, f int32) int32 {
 // 8.4.2.2.1. The decoder owns it so that neither escapes into a kernel call.
 type mcScratch struct {
 	pad   [21 * 21]uint8
+	cpad  [17 * 17]uint8
 	inter [21 * 16]int16
 	part  [16 * 16]uint8
 }
@@ -279,7 +280,7 @@ func mcTapHV(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h,
 }
 
 // predChroma is 8.4.2.2.2.
-func predChroma[P pixel](dst []P, off, stride int, ref []P, refStride, picW, picH,
+func predChroma(sc *mcScratch, dst []uint8, off, stride int, ref []uint8, refStride, picW, picH,
 	x, y, fx, fy, w, h int,
 ) {
 	var rx, ry int
@@ -295,29 +296,45 @@ func predChroma[P pixel](dst []P, off, stride int, ref []P, refStride, picW, pic
 	src, srcOff, srcStride := ref, y*refStride+x, refStride
 
 	if !mcInterior(x, y, w+rx, h+ry, picW, picH) {
-		var buf [17 * 17]P
-
 		bw := w + rx
 
-		emulate(buf[:], bw, ref, refStride, picW, picH, x, y, bw, h+ry)
+		emulate(sc.cpad[:], bw, ref, refStride, picW, picH, x, y, bw, h+ry)
 
-		src, srcOff, srcStride = buf[:], 0, bw
+		src, srcOff, srcStride = sc.cpad[:], 0, bw
 	}
 
 	switch {
 	case fx == 0 && fy == 0:
 		mcCopy(dst, off, stride, src, srcOff, srcStride, w, h)
 	case fy == 0:
+		if mcLinearAsm != nil {
+			mcLinearAsm(dst, off, stride, src, srcOff, srcStride, 1, w, h, fx)
+
+			return
+		}
+
 		mcLinear(dst, off, stride, src, srcOff, srcStride, 1, w, h, fx)
 	case fx == 0:
+		if mcLinearAsm != nil {
+			mcLinearAsm(dst, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
+
+			return
+		}
+
 		mcLinear(dst, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
 	default:
+		if mcChromaAsm != nil {
+			mcChromaAsm(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy)
+
+			return
+		}
+
 		mcChroma(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy)
 	}
 }
 
 // mcLinear is 8.4.2.2.2 where one fraction is zero, step selecting the axis.
-func mcLinear[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, step, w, h, f int) {
+func mcLinear(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, step, w, h, f int) {
 	a0, a1 := int32(8-f), int32(f)
 
 	for j := range h {
@@ -326,12 +343,12 @@ func mcLinear[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, ste
 		s := srcOff + j*srcStride
 
 		for i := range w {
-			row[i] = P((a0*int32(src[s+i]) + a1*int32(src[s+i+step]) + 4) >> 3)
+			row[i] = uint8((a0*int32(src[s+i]) + a1*int32(src[s+i+step]) + 4) >> 3)
 		}
 	}
 }
 
-func mcChroma[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h, fx, fy int) {
+func mcChroma(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h, fx, fy int) {
 	a0 := int32((8 - fx) * (8 - fy))
 	a1 := int32(fx * (8 - fy))
 	a2 := int32((8 - fx) * fy)
@@ -345,7 +362,7 @@ func mcChroma[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, 
 		s1 := s0 + srcStride
 
 		for i := range w {
-			row[i] = P((a0*int32(src[s0+i]) + a1*int32(src[s0+i+1]) +
+			row[i] = uint8((a0*int32(src[s0+i]) + a1*int32(src[s0+i+1]) +
 				a2*int32(src[s1+i]) + a3*int32(src[s1+i+1]) + 32) >> 6)
 		}
 	}

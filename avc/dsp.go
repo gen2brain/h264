@@ -18,6 +18,13 @@ var mcDiagAsm func(dst []uint8, dstOff, dstStride int, src []uint8, srcOff, srcS
 var mcTapHVAsm func(dst []uint8, dstOff, dstStride int, src []uint8, srcOff, srcStride int,
 	inter []int16, part []uint8, w, h int)
 
+// mcChromaAsm is the bilinear eighth-sample filter of 8.4.2.2.2 and
+// mcLinearAsm is the case where one fraction is zero.
+var (
+	mcChromaAsm func(dst []uint8, dstOff, dstStride int, src []uint8, srcOff, srcStride, w, h, fx, fy int)
+	mcLinearAsm func(dst []uint8, dstOff, dstStride int, src []uint8, srcOff, srcStride, step, w, h, f int)
+)
+
 // deblockLumaRowAsm and deblockLumaColAsm are the bS below four filter of
 // 8.7.2.3 over one edge, between rows and between columns.
 var (
