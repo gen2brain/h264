@@ -205,7 +205,7 @@ func benchMcCopy(b *testing.B, w, h int, asm bool) {
 
 	for b.Loop() {
 		if asm {
-			k(dst, stride, src, stride, w, h)
+			k(&dst[0], stride, &src[0], stride, w, h)
 		} else {
 			mcCopy(dst, 0, stride, src, 0, stride, w, h)
 		}
@@ -248,7 +248,7 @@ func benchMcTap(b *testing.B, vertical bool, w, h int, asm bool) {
 	for b.Loop() {
 		switch {
 		case asm:
-			k(dst, 0, stride, src, off, stride, w, h, 1)
+			k(&dst[0], stride, &src[off], stride, w, h, 1)
 		case vertical:
 			mcTapV(dst, 0, stride, src, off, stride, w, h, 1, 255)
 		default:

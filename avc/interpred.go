@@ -72,7 +72,7 @@ func predLuma(sc *mcScratch, dst []uint8, off, stride int, ref []uint8, refStrid
 		mcCopy(dst, off, stride, src, srcOff, srcStride, w, h)
 	case fy == 0:
 		if mcTapHAsm != nil && maxVal == 255 {
-			mcTapHAsm(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fx))
+			mcTapHAsm(&dst[off], stride, &src[srcOff], srcStride, w, h, avgPos(fx))
 
 			return
 		}
@@ -80,7 +80,7 @@ func predLuma(sc *mcScratch, dst []uint8, off, stride int, ref []uint8, refStrid
 		mcTapH(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fx), maxVal)
 	case fx == 0:
 		if mcTapVAsm != nil && maxVal == 255 {
-			mcTapVAsm(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fy))
+			mcTapVAsm(&dst[off], stride, &src[srcOff], srcStride, w, h, avgPos(fy))
 
 			return
 		}
@@ -90,18 +90,19 @@ func predLuma(sc *mcScratch, dst []uint8, off, stride int, ref []uint8, refStrid
 		if mcTapHVAsm != nil && maxVal == 255 {
 			// The four positions beside the centre average it with a half
 			// sample the one dimensional kernels already produce.
-			part := sc.part[:]
+			var part *uint8
 
 			switch {
 			case fx == 2 && fy == 2:
-				part = nil
 			case fx == 2:
-				mcTapHAsm(part, 0, w, src, srcOff+(fy>>1)*srcStride, srcStride, w, h, -1)
+				part = &sc.part[0]
+				mcTapHAsm(part, w, &src[srcOff+(fy>>1)*srcStride], srcStride, w, h, -1)
 			default:
-				mcTapVAsm(part, 0, w, src, srcOff+(fx>>1), srcStride, w, h, -1)
+				part = &sc.part[0]
+				mcTapVAsm(part, w, &src[srcOff+(fx>>1)], srcStride, w, h, -1)
 			}
 
-			mcTapHVAsm(dst, off, stride, src, srcOff, srcStride, sc.inter[:], part, w, h)
+			mcTapHVAsm(&dst[off], stride, &src[srcOff], srcStride, &sc.inter[0], part, w, h)
 
 			return
 		}
@@ -109,7 +110,7 @@ func predLuma(sc *mcScratch, dst []uint8, off, stride int, ref []uint8, refStrid
 		mcTapHV(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
 	default:
 		if mcDiagAsm != nil && maxVal == 255 {
-			mcDiagAsm(dst, off, stride, src, srcOff, srcStride, w, h, fx>>1, fy>>1)
+			mcDiagAsm(&dst[off], stride, &src[srcOff], srcStride, w, h, fx>>1, fy>>1)
 
 			return
 		}
@@ -321,7 +322,7 @@ func predChroma(sc *mcScratch, dst []uint8, off, stride int, p *mcPart) {
 		mcCopy(dst, off, stride, src, srcOff, srcStride, w, h)
 	case fy == 0:
 		if mcLinearAsm != nil {
-			mcLinearAsm(dst, off, stride, src, srcOff, srcStride, 1, w, h, fx)
+			mcLinearAsm(&dst[off], stride, &src[srcOff], srcStride, 1, w, h, fx)
 
 			return
 		}
@@ -329,7 +330,7 @@ func predChroma(sc *mcScratch, dst []uint8, off, stride int, p *mcPart) {
 		mcLinear(dst, off, stride, src, srcOff, srcStride, 1, w, h, fx)
 	case fx == 0:
 		if mcLinearAsm != nil {
-			mcLinearAsm(dst, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
+			mcLinearAsm(&dst[off], stride, &src[srcOff], srcStride, srcStride, w, h, fy)
 
 			return
 		}
@@ -337,7 +338,7 @@ func predChroma(sc *mcScratch, dst []uint8, off, stride int, p *mcPart) {
 		mcLinear(dst, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
 	default:
 		if mcChromaAsm != nil {
-			mcChromaAsm(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy)
+			mcChromaAsm(&dst[off], stride, &src[srcOff], srcStride, w, h, fx, fy)
 
 			return
 		}
@@ -428,7 +429,7 @@ func combine(dst []uint8, off, stride int, a, b []uint8, w, h int,
 
 	if w0 == 1<<logWD && w1 == w0 && offset == 0 {
 		if combineAvgAsm != nil {
-			combineAvgAsm(dst, off, stride, a, b, w, h)
+			combineAvgAsm(&dst[off], stride, &a[0], &b[0], w, h)
 
 			return
 		}

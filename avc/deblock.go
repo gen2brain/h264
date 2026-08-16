@@ -261,7 +261,7 @@ func filterLumaEdge(pix []uint8, off, pStep, step int, bs *[4]int32, e *edgePara
 		tc, strong := rowStrengths(bs, e)
 
 		if !strong {
-			k(pix, off, stride, tc, e.alphaY, e.betaY)
+			k(&pix[off], stride, tc, e.alphaY, e.betaY)
 
 			return
 		}
@@ -272,7 +272,7 @@ func filterLumaEdge(pix []uint8, off, pStep, step int, bs *[4]int32, e *edgePara
 		}
 
 		if s != nil {
-			s(pix, off, stride, e.alphaY, e.betaY)
+			s(&pix[off], stride, e.alphaY, e.betaY)
 
 			return
 		}
@@ -366,7 +366,7 @@ func filterChromaEdge(pix []uint8, off, pStep, step int, bs *[4]int32, e *edgePa
 			stride = step
 		}
 
-		k(pix, off, stride, chromaStrengths(bs, e), e.alphaC, e.betaC)
+		k(&pix[off], stride, chromaStrengths(bs, e), e.alphaC, e.betaC)
 
 		return
 	}

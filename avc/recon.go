@@ -612,13 +612,13 @@ func (d *Decoder) copyPart(r *refPic, x, y, w, h int, mv [2]int16) bool {
 			return false
 		}
 
-		mcCopy8Asm(cur.Cb[cpy*cur.StrideC+cpx:], cur.StrideC,
-			ref.Cb[csy*ref.StrideC+csx:], ref.StrideC, cw, ch)
-		mcCopy8Asm(cur.Cr[cpy*cur.StrideC+cpx:], cur.StrideC,
-			ref.Cr[csy*ref.StrideC+csx:], ref.StrideC, cw, ch)
+		mcCopy8Asm(&cur.Cb[cpy*cur.StrideC+cpx], cur.StrideC,
+			&ref.Cb[csy*ref.StrideC+csx], ref.StrideC, cw, ch)
+		mcCopy8Asm(&cur.Cr[cpy*cur.StrideC+cpx], cur.StrideC,
+			&ref.Cr[csy*ref.StrideC+csx], ref.StrideC, cw, ch)
 	}
 
-	mcCopy8Asm(cur.Y[py*cur.StrideY+px:], cur.StrideY, ref.Y[sy*ref.StrideY+sx:], ref.StrideY, w, h)
+	mcCopy8Asm(&cur.Y[py*cur.StrideY+px], cur.StrideY, &ref.Y[sy*ref.StrideY+sx], ref.StrideY, w, h)
 
 	return true
 }

@@ -90,7 +90,7 @@ func TestMcCopyAsm(t *testing.T) {
 			}
 
 			mcCopy(want, off, stride, src, 5, srcStride, w, h)
-			k(got[off:], stride, src[5:], srcStride, w, h)
+			k(&got[off], stride, &src[5], srcStride, w, h)
 
 			for i := range want {
 				if want[i] != got[i] {
@@ -162,7 +162,7 @@ func TestMcTapHAsm(t *testing.T) {
 					}
 
 					mcTapH(want, off, stride, src, srcOff, srcStride, w, h, avg, 255)
-					mcTapHAsm(got, off, stride, src, srcOff, srcStride, w, h, avg)
+					mcTapHAsm(&got[off], stride, &src[srcOff], srcStride, w, h, avg)
 
 					for i := range want {
 						if want[i] != got[i] {
@@ -208,7 +208,7 @@ func TestMcTapVAsm(t *testing.T) {
 					}
 
 					mcTapV(want, off, stride, src, srcOff, srcStride, w, h, avg, 255)
-					mcTapVAsm(got, off, stride, src, srcOff, srcStride, w, h, avg)
+					mcTapVAsm(&got[off], stride, &src[srcOff], srcStride, w, h, avg)
 
 					for i := range want {
 						if want[i] != got[i] {
@@ -255,7 +255,7 @@ func TestMcDiagAsm(t *testing.T) {
 						}
 
 						mcDiag(want, off, stride, src, srcOff, srcStride, w, h, fx, fy, 255)
-						mcDiagAsm(got, off, stride, src, srcOff, srcStride, w, h, fx>>1, fy>>1)
+						mcDiagAsm(&got[off], stride, &src[srcOff], srcStride, w, h, fx>>1, fy>>1)
 
 						for i := range want {
 							if want[i] != got[i] {
@@ -310,18 +310,19 @@ func TestMcTapHVAsm(t *testing.T) {
 
 						mcTapHV(want, off, stride, src, srcOff, srcStride, w, h, fx, fy, 255)
 
-						part := sc.part[:]
+						var part *uint8
 
 						switch {
 						case fx == 2 && fy == 2:
-							part = nil
 						case fx == 2:
-							mcTapHAsm(part, 0, w, src, srcOff+(fy>>1)*srcStride, srcStride, w, h, -1)
+							part = &sc.part[0]
+							mcTapHAsm(part, w, &src[srcOff+(fy>>1)*srcStride], srcStride, w, h, -1)
 						default:
-							mcTapVAsm(part, 0, w, src, srcOff+(fx>>1), srcStride, w, h, -1)
+							part = &sc.part[0]
+							mcTapVAsm(part, w, &src[srcOff+(fx>>1)], srcStride, w, h, -1)
 						}
 
-						mcTapHVAsm(got, off, stride, src, srcOff, srcStride, sc.inter[:], part, w, h)
+						mcTapHVAsm(&got[off], stride, &src[srcOff], srcStride, &sc.inter[0], part, w, h)
 
 						for i := range want {
 							if want[i] != got[i] {
@@ -380,13 +381,13 @@ func TestMcChromaAsm(t *testing.T) {
 						switch {
 						case fy == 0:
 							mcLinear(want, off, stride, src, srcOff, srcStride, 1, w, h, fx)
-							mcLinearAsm(got, off, stride, src, srcOff, srcStride, 1, w, h, fx)
+							mcLinearAsm(&got[off], stride, &src[srcOff], srcStride, 1, w, h, fx)
 						case fx == 0:
 							mcLinear(want, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
-							mcLinearAsm(got, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
+							mcLinearAsm(&got[off], stride, &src[srcOff], srcStride, srcStride, w, h, fy)
 						default:
 							mcChroma(want, off, stride, src, srcOff, srcStride, w, h, fx, fy)
-							mcChromaAsm(got, off, stride, src, srcOff, srcStride, w, h, fx, fy)
+							mcChromaAsm(&got[off], stride, &src[srcOff], srcStride, w, h, fx, fy)
 						}
 
 						for i := range want {
@@ -435,7 +436,7 @@ func TestCombineAvgAsm(t *testing.T) {
 				}
 
 				combineAvg(want, off, stride, a, b, w, h)
-				combineAvgAsm(got, off, stride, a, b, w, h)
+				combineAvgAsm(&got[off], stride, &a[0], &b[0], w, h)
 
 				for i := range want {
 					if want[i] != got[i] {

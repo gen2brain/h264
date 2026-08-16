@@ -58,7 +58,7 @@ func testDeblockChroma(t *testing.T, column bool) {
 				b := bs
 
 				filterChromaEdgeGo(want, off, pStep, step, &b, &e)
-				k(got, off, stride, chromaStrengths(&b, &e), e.alphaC, e.betaC)
+				k(&got[off], stride, chromaStrengths(&b, &e), e.alphaC, e.betaC)
 
 				for i := range want {
 					if want[i] != got[i] {
@@ -150,9 +150,9 @@ func testDeblockLuma(t *testing.T, column bool) {
 						continue
 					}
 
-					s(got, off, stride, e.alphaY, e.betaY)
+					s(&got[off], stride, e.alphaY, e.betaY)
 				} else {
-					k(got, off, stride, tc, e.alphaY, e.betaY)
+					k(&got[off], stride, tc, e.alphaY, e.betaY)
 				}
 
 				for i := range want {
