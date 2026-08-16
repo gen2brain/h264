@@ -263,7 +263,10 @@ func (d *Decoder) decodeMacroblockCABAC(ca *cabac, h *SliceHeader, addr int32, q
 
 	if mb.typ != mbTypeI16x16 {
 		mb.cbpLuma = uint8(d.decodeCBPLuma(ca, addr, n))
-		mb.cbpChroma = uint8(d.decodeCBPChroma(ca, n))
+
+		if d.chromaArrayType == 1 || d.chromaArrayType == 2 {
+			mb.cbpChroma = uint8(d.decodeCBPChroma(ca, n))
+		}
 
 		if !intra && mb.cbpLuma != 0 && d.activePPS.Transform8x8Mode && d.noSmallParts(mb) {
 			if ca.decision(ctxTransform8x8+d.transformFlagInc(n)) != 0 {
@@ -345,7 +348,10 @@ func (d *Decoder) decodeIntraTypeCABAC(ca *cabac, addr int32, mb *mbInfo, n neig
 	p0 := ca.decision(base + inc16[4])
 
 	mb.i16Mode = uint8(p1*2 + p0)
-	mb.cbpChroma = uint8(cbpChroma)
+
+	if d.chromaArrayType != 0 {
+		mb.cbpChroma = uint8(cbpChroma)
+	}
 
 	if cbpLuma != 0 {
 		mb.cbpLuma = 15
@@ -382,6 +388,10 @@ func (d *Decoder) decodeIntraPredModesCABAC(ca *cabac, addr int32, mb *mbInfo, n
 				mb.i4Modes[blk8*4+k] = m
 			}
 		}
+	}
+
+	if d.chromaArrayType != 1 && d.chromaArrayType != 2 {
+		return nil
 	}
 
 	inc := 0
@@ -618,8 +628,12 @@ func (d *Decoder) decodePCMCABAC(ca *cabac, addr int32, mb *mbInfo, qpY *int32) 
 	}
 
 	mb.cbfDC = 7
-	mb.cbpLuma, mb.cbpChroma = 15, 2
+	mb.cbpLuma = 15
 	d.prevQpDelta = false
+
+	if p.WidthC != 0 {
+		mb.cbpChroma = 2
+	}
 
 	if ca.err {
 		return errInvalidf("truncated pcm macroblock")

@@ -556,7 +556,10 @@ func (d *Decoder) decodeMacroblock(c *getBits, h *SliceHeader, addr int32, qpY *
 
 			n := t - 1
 			mb.i16Mode = uint8(n % 4)
-			mb.cbpChroma = uint8(n / 4 % 3)
+
+			if d.chromaArrayType != 0 {
+				mb.cbpChroma = uint8(n / 4 % 3)
+			}
 
 			if n >= 12 {
 				mb.cbpLuma = 15
@@ -583,22 +586,35 @@ func (d *Decoder) decodeMacroblock(c *getBits, h *SliceHeader, addr int32, qpY *
 
 	if mb.typ != mbTypeI16x16 {
 		v := c.ue()
-		if v > 47 {
-			return errInvalidf("coded_block_pattern %d", v)
-		}
 
-		var cbp uint8
+		if d.chromaArrayType == 0 {
+			if v > 15 {
+				return errInvalidf("coded_block_pattern %d", v)
+			}
 
-		if mb.intra {
-			cbp = golombToIntraCBP[v]
+			if mb.intra {
+				mb.cbpLuma = golombToIntraCBPGray[v]
+			} else {
+				mb.cbpLuma = golombToInterCBPGray[v]
+			}
 		} else {
-			cbp = golombToInterCBP[v]
-		}
+			if v > 47 {
+				return errInvalidf("coded_block_pattern %d", v)
+			}
 
-		mb.cbpLuma, mb.cbpChroma = cbp&15, cbp>>4
+			var cbp uint8
 
-		if mb.cbpChroma > 2 {
-			return errInvalidf("coded_block_pattern chroma %d", mb.cbpChroma)
+			if mb.intra {
+				cbp = golombToIntraCBP[v]
+			} else {
+				cbp = golombToInterCBP[v]
+			}
+
+			mb.cbpLuma, mb.cbpChroma = cbp&15, cbp>>4
+
+			if mb.cbpChroma > 2 {
+				return errInvalidf("coded_block_pattern chroma %d", mb.cbpChroma)
+			}
 		}
 
 		if !mb.intra && mb.cbpLuma != 0 && d.activePPS.Transform8x8Mode && d.noSmallParts(mb) {
@@ -646,12 +662,14 @@ func (d *Decoder) decodeIntraPredModes(c *getBits, addr int32, mb *mbInfo) error
 		}
 	}
 
-	v := c.ue()
-	if v > 3 {
-		return errInvalidf("intra_chroma_pred_mode %d", v)
-	}
+	if d.chromaArrayType == 1 || d.chromaArrayType == 2 {
+		v := c.ue()
+		if v > 3 {
+			return errInvalidf("intra_chroma_pred_mode %d", v)
+		}
 
-	mb.chromaMode = uint8(v)
+		mb.chromaMode = uint8(v)
+	}
 
 	if c.err {
 		return errInvalidf("truncated macroblock prediction")
@@ -758,7 +776,11 @@ func (d *Decoder) decodePCM(c *getBits, addr int32, mb *mbInfo, qpY *int32) erro
 		mb.nz[i] = 16
 	}
 
-	mb.cbpLuma, mb.cbpChroma = 15, 2
+	mb.cbpLuma = 15
+
+	if p.WidthC != 0 {
+		mb.cbpChroma = 2
+	}
 
 	if c.err {
 		return errInvalidf("truncated pcm macroblock")

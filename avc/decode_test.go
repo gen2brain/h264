@@ -295,7 +295,7 @@ type conformanceSuite struct {
 
 var conformanceSuites = []conformanceSuite{
 	{"JVT-AVC_V1", 109},
-	{"JVT-FR-EXT", 35},
+	{"JVT-FR-EXT", 37},
 }
 
 type conformanceVector struct {

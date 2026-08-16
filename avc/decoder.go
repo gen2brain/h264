@@ -173,6 +173,8 @@ type Decoder struct {
 	activeSPS *SPS
 	activePPS *PPS
 
+	chromaArrayType uint32
+
 	scale levelScale
 
 	mbWidth, mbHeight int32
@@ -335,6 +337,7 @@ func (d *Decoder) activate(s *SPS, p *PPS) error {
 	}
 
 	d.activeSPS, d.activePPS = s, p
+	d.chromaArrayType = s.ChromaArrayType()
 	d.mbWidth = int32(w)
 	d.frameMbHeight = int32(h)
 
@@ -356,7 +359,7 @@ func (d *Decoder) activate(s *SPS, p *PPS) error {
 
 func (d *Decoder) refuse(s *SPS, p *PPS) error {
 	switch {
-	case s.ChromaArrayType() != 1:
+	case s.ChromaArrayType() != 0 && s.ChromaArrayType() != 1:
 		return errUnsupportedf("chroma_format_idc %d", s.ChromaFormatIDC)
 	case s.BitDepthLumaMinus8 != 0 || s.BitDepthChromaMinus8 != 0:
 		return errUnsupportedf("bit depth %d/%d", s.BitDepthY(), s.BitDepthC())
