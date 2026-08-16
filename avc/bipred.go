@@ -132,10 +132,11 @@ func (d *Decoder) predictPart(addr int32, x, y, w, h int, m mvInfo) {
 	d.predictLuma(r0, b0[:], 0, w, x, y, w, h, m.mv[0])
 	d.predictLuma(r1, b1[:], 0, w, x, y, w, h, m.mv[1])
 
-	w0, w1, o0, o1, logWD := d.biWeights(m.refIdx[0], m.refIdx[1])
+	var wt biWeight
 
-	combine(cur.Y, py*cur.StrideY+px, cur.StrideY, b0[:], b1[:], w, h,
-		w0, w1, o0, o1, logWD, d.maxY)
+	d.biWeights(&wt, m.refIdx[0], m.refIdx[1])
+
+	combine(cur.Y[py*cur.StrideY+px:], cur.StrideY, b0, b1, w, h, &wt)
 
 	if cur.WidthC == 0 {
 		return
@@ -153,56 +154,62 @@ func (d *Decoder) predictPart(addr int32, x, y, w, h int, m mvInfo) {
 		d.predictChroma(r0, b0[:], 0, cw, &g0, comp)
 		d.predictChroma(r1, b1[:], 0, cw, &g1, comp)
 
-		w0, w1, o0, o1, logWD = d.biWeightsChroma(m.refIdx[0], m.refIdx[1], comp)
+		d.biWeightsChroma(&wt, m.refIdx[0], m.refIdx[1], comp)
 
 		dst := cur.Cb
 		if comp == 1 {
 			dst = cur.Cr
 		}
 
-		combine(dst, cyp*cur.StrideC+cxp, cur.StrideC, b0[:], b1[:], cw, ch,
-			w0, w1, o0, o1, logWD, d.maxC)
+		combine(dst[cyp*cur.StrideC+cxp:], cur.StrideC, b0, b1, cw, ch, &wt)
 	}
 }
 
 // biWeights is 8.4.2.3.1.
-func (d *Decoder) biWeights(r0, r1 int8) (w0, w1, o0, o1 int32, logWD uint32) {
+func (d *Decoder) biWeights(wt *biWeight, r0, r1 int8) {
+	*wt = biWeight{w0: 1, w1: 1, maxVal: d.maxY}
+
 	switch d.bipredIDC {
 	case 1:
 		if int(r0) < len(d.weightL0) && int(r1) < len(d.weightL1) {
 			a, b := &d.weightL0[r0], &d.weightL1[r1]
 
-			return a.lumaWeight, b.lumaWeight, a.lumaOffset, b.lumaOffset, d.lumaDenom
+			wt.w0, wt.w1 = a.lumaWeight, b.lumaWeight
+			wt.o0, wt.o1 = a.lumaOffset, b.lumaOffset
+			wt.logWD = d.lumaDenom
 		}
 	case 2:
-		return d.implicitWeights(r0, r1)
+		d.implicitWeights(wt, r0, r1)
 	}
-
-	return 1, 1, 0, 0, 0
 }
 
-func (d *Decoder) biWeightsChroma(r0, r1 int8, comp int) (w0, w1, o0, o1 int32, logWD uint32) {
+func (d *Decoder) biWeightsChroma(wt *biWeight, r0, r1 int8, comp int) {
+	*wt = biWeight{w0: 1, w1: 1, maxVal: d.maxC}
+
 	switch d.bipredIDC {
 	case 1:
 		if int(r0) < len(d.weightL0) && int(r1) < len(d.weightL1) {
 			a, b := &d.weightL0[r0], &d.weightL1[r1]
 
-			return a.chromaWeight[comp], b.chromaWeight[comp],
-				a.chromaOffset[comp], b.chromaOffset[comp], d.chromaDenom
+			wt.w0, wt.w1 = a.chromaWeight[comp], b.chromaWeight[comp]
+			wt.o0, wt.o1 = a.chromaOffset[comp], b.chromaOffset[comp]
+			wt.logWD = d.chromaDenom
 		}
 	case 2:
-		return d.implicitWeights(r0, r1)
+		d.implicitWeights(wt, r0, r1)
 	}
-
-	return 1, 1, 0, 0, 0
 }
 
 const implicitBias = 1000
 
 // implicitWeights is the implicit mode of 8.4.2.3.1.
-func (d *Decoder) implicitWeights(r0, r1 int8) (w0, w1, o0, o1 int32, logWD uint32) {
+func (d *Decoder) implicitWeights(wt *biWeight, r0, r1 int8) {
+	wt.o0, wt.o1, wt.logWD = 0, 0, 5
+
 	if r0 < 0 || r0 >= 32 || r1 < 0 || r1 >= 32 {
-		return 32, 32, 0, 0, 5
+		wt.w0, wt.w1 = 32, 32
+
+		return
 	}
 
 	m := 0
@@ -216,9 +223,9 @@ func (d *Decoder) implicitWeights(r0, r1 int8) (w0, w1, o0, o1 int32, logWD uint
 		d.implicit[m][r0][r1] = v
 	}
 
-	w1 = int32(v) - implicitBias
+	w1 := int32(v) - implicitBias
 
-	return 64 - w1, w1, 0, 0, 5
+	wt.w0, wt.w1 = 64-w1, w1
 }
 
 func (d *Decoder) deriveImplicit(r0, r1 int8) int32 {

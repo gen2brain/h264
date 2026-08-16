@@ -418,37 +418,42 @@ func combineAvg(dst []uint8, off, stride int, a, b []uint8, w, h int) {
 	}
 }
 
+// biWeight is the weighting 8.4.2.3 gives a bi-predicted partition.
+type biWeight struct {
+	w0, w1, o0, o1 int32
+	logWD          uint32
+	maxVal         int32
+}
+
 // combine is the bi-prediction of 8.4.2.3, over two packed predictions.
-func combine(dst []uint8, off, stride int, a, b []uint8, w, h int,
-	w0, w1, o0, o1 int32, logWD uint32, maxVal int32,
-) {
-	round := int32(1) << logWD
-	offset := (o0 + o1 + 1) >> 1
+func combine(dst []uint8, stride int, a, b *[256]uint8, w, h int, wt *biWeight) {
+	round := int32(1) << wt.logWD
+	offset := (wt.o0 + wt.o1 + 1) >> 1
 
-	shift := logWD + 1
+	shift := wt.logWD + 1
 
-	if w0 == 1<<logWD && w1 == w0 && offset == 0 {
+	if wt.w0 == 1<<wt.logWD && wt.w1 == wt.w0 && offset == 0 {
 		if combineAvgAsm != nil {
-			combineAvgAsm(&dst[off], stride, &a[0], &b[0], w, h)
+			combineAvgAsm(&dst[0], stride, &a[0], &b[0], w, h)
 
 			return
 		}
 
-		combineAvg(dst, off, stride, a, b, w, h)
+		combineAvg(dst, 0, stride, a[:], b[:], w, h)
 
 		return
 	}
 
 	for j := range h {
-		o := off + j*stride
+		o := j * stride
 		row := dst[o : o+w]
 
 		ra := a[j*w : j*w+w]
 		rb := b[j*w : j*w+w]
 
 		for i := range row {
-			v := (int32(ra[i])*w0 + int32(rb[i])*w1 + round) >> shift
-			row[i] = uint8(clip1(v+offset, maxVal))
+			v := (int32(ra[i])*wt.w0 + int32(rb[i])*wt.w1 + round) >> shift
+			row[i] = uint8(clip1(v+offset, wt.maxVal))
 		}
 	}
 }

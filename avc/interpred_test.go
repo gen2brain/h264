@@ -14,8 +14,7 @@ var mcSizes = [][2]int{
 func TestCombineWeights(t *testing.T) {
 	rng := rand.New(rand.NewPCG(5, 6))
 
-	a := make([]uint8, 16*16)
-	b := make([]uint8, 16*16)
+	var a, b [256]uint8
 
 	for i := range a {
 		a[i] = uint8(rng.UintN(256))
@@ -41,7 +40,9 @@ func TestCombineWeights(t *testing.T) {
 				for _, o := range []int32{0, 1, -1, 127, -128} {
 					got := make([]uint8, stride*h+16)
 
-					combine(got, 0, stride, a, b, w, h, w0, w1, o, o, logWD, 255)
+					wt := biWeight{w0: w0, w1: w1, o0: o, o1: o, logWD: logWD, maxVal: 255}
+
+					combine(got, stride, &a, &b, w, h, &wt)
 
 					for j := range h {
 						for i := range w {
