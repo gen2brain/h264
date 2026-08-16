@@ -76,7 +76,7 @@ func (d *Decoder) boundaryStrength(pAddr, qAddr int32, p, q *mbInfo, pBlk, qBlk 
 }
 
 // motionStrength is the last clause of 8.7.2.1.
-func motionStrength(p, q mvInfo, vlimit int32) int32 {
+func motionStrength(p, q *mvInfo, vlimit int32) int32 {
 	np, nq := 0, 0
 
 	for l := range 2 {

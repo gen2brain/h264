@@ -11,8 +11,8 @@ func median(a, b, c int16) int16 {
 	return a + b + c - min(a, min(b, c)) - max(a, max(b, c))
 }
 
-func (d *Decoder) mvAt(addr int32, blk uint8) mvInfo {
-	return d.mvs[int(addr)*16+int(blk)]
+func (d *Decoder) mvAt(addr int32, blk uint8) *mvInfo {
+	return &d.mvs[int(addr)*16+int(blk)]
 }
 
 func noRef() mvInfo {
@@ -44,7 +44,7 @@ func (d *Decoder) mvNeighbor(m *mvInfo, n *neighbors, addr int32, xN, yN, curBlk
 		return true
 	}
 
-	*m = d.mvAt(a, blk)
+	*m = *d.mvAt(a, blk)
 
 	if d.mbaff && d.mbs[a].field != n.field {
 		for l := range 2 {
