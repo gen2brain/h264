@@ -79,15 +79,15 @@ func (d *Decoder) colBlock(x, y int) (mvInfo, bool) {
 }
 
 // spatialDirectBase is the macroblock-level part of 8.4.1.2.2.
-func (d *Decoder) spatialDirectBase(n neighbors, addr int32) (refIdx [2]int8, mv [2][2]int16, zero bool) {
+func (d *Decoder) spatialDirectBase(n *neighbors, addr int32) (refIdx [2]int8, mv [2][2]int16, zero bool) {
 	var na, nb, nc mvInfo
 
-	d.mvNeighbor(&na, &n, addr, -1, 0, 0)
-	d.mvNeighbor(&nb, &n, addr, 0, -1, 0)
+	d.mvNeighbor(&na, n, addr, -1, 0, 0)
+	d.mvNeighbor(&nb, n, addr, 0, -1, 0)
 
-	okC := d.mvNeighbor(&nc, &n, addr, 16, -1, 0)
+	okC := d.mvNeighbor(&nc, n, addr, 16, -1, 0)
 	if !okC {
-		d.mvNeighbor(&nc, &n, addr, -1, -1, 0)
+		d.mvNeighbor(&nc, n, addr, -1, -1, 0)
 	}
 
 	for l := range 2 {
@@ -133,7 +133,7 @@ func (d *Decoder) colZero(addr int32, x, y int) bool {
 }
 
 // directSpatial is 8.4.1.2.2 applied over one region of the macroblock.
-func (d *Decoder) directSpatial(addr int32, n neighbors, x, y, w, h int) {
+func (d *Decoder) directSpatial(addr int32, n *neighbors, x, y, w, h int) {
 	refIdx, mv, zero := d.spatialDirectBase(n, addr)
 
 	for j := y; j < y+h; j += 4 {
@@ -285,7 +285,7 @@ func (d *Decoder) decodeBSkip(addr int32, mb *mbInfo, qpY int32) {
 	d.clearMV(addr, 0, 0, 16, 16)
 
 	if d.directSpatialMV {
-		d.directSpatial(addr, n, 0, 0, 16, 16)
+		d.directSpatial(addr, &n, 0, 0, 16, 16)
 
 		return
 	}

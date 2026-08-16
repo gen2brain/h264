@@ -66,15 +66,15 @@ func (d *Decoder) mvNeighbor(m *mvInfo, n *neighbors, addr int32, xN, yN, curBlk
 }
 
 // predMV is 8.4.1.3 for a partition of partW by partH at (x.
-func (d *Decoder) predMV(n neighbors, addr int32, x, y, partW, partH int, refIdx int8, curBlk, list int) [2]int16 {
+func (d *Decoder) predMV(n *neighbors, addr int32, x, y, partW, partH int, refIdx int8, curBlk, list int) [2]int16 {
 	var na, nb, nc mvInfo
 
-	okA := d.mvNeighbor(&na, &n, addr, x-1, y, curBlk)
-	okB := d.mvNeighbor(&nb, &n, addr, x, y-1, curBlk)
+	okA := d.mvNeighbor(&na, n, addr, x-1, y, curBlk)
+	okB := d.mvNeighbor(&nb, n, addr, x, y-1, curBlk)
 
-	okC := d.mvNeighbor(&nc, &n, addr, x+partW, y-1, curBlk)
+	okC := d.mvNeighbor(&nc, n, addr, x+partW, y-1, curBlk)
 	if !okC {
-		okC = d.mvNeighbor(&nc, &n, addr, x-1, y-1, curBlk)
+		okC = d.mvNeighbor(&nc, n, addr, x-1, y-1, curBlk)
 	}
 
 	if !okB && !okC && okA {
@@ -131,11 +131,11 @@ func (d *Decoder) predMV(n neighbors, addr int32, x, y, partW, partH int, refIdx
 }
 
 // skipMV is 8.4.1.1.
-func (d *Decoder) skipMV(n neighbors, addr int32) [2]int16 {
+func (d *Decoder) skipMV(n *neighbors, addr int32) [2]int16 {
 	var na, nb mvInfo
 
-	okA := d.mvNeighbor(&na, &n, addr, -1, 0, 0)
-	okB := d.mvNeighbor(&nb, &n, addr, 0, -1, 0)
+	okA := d.mvNeighbor(&na, n, addr, -1, 0, 0)
+	okB := d.mvNeighbor(&nb, n, addr, 0, -1, 0)
 
 	if !okA || !okB {
 		return [2]int16{}

@@ -90,7 +90,7 @@ func (d *Decoder) decodeSliceDataCABAC(nal NALUnit, h *SliceHeader) error {
 				base = ctxMbSkipB
 			}
 
-			skipped = ca.decision(base+d.skipFlagInc(n)) != 0
+			skipped = ca.decision(base+d.skipFlagInc(&n)) != 0
 		}
 
 		if skipped {
@@ -156,7 +156,7 @@ func (d *Decoder) decodeSkipPair(addr int32, h *SliceHeader, qpY int32) {
 	d.mbs[addr].skipped = true
 }
 
-func (d *Decoder) skipFlagInc(n neighbors) int {
+func (d *Decoder) skipFlagInc(n *neighbors) int {
 	inc := 0
 
 	if n.a != mbUnavailable && !d.mbs[n.a].skipped {
@@ -180,7 +180,7 @@ func (d *Decoder) decodeMacroblockCABAC(ca *cabac, h *SliceHeader, addr int32, q
 	intra := h.SliceType == SliceI
 
 	if h.SliceType == SliceB {
-		t, isIntra := d.bMbTypeCABAC(ca, n)
+		t, isIntra := d.bMbTypeCABAC(ca, &n)
 
 		if !isIntra {
 			typ, _, modes := bMbShape(t)
@@ -188,15 +188,15 @@ func (d *Decoder) decodeMacroblockCABAC(ca *cabac, h *SliceHeader, addr int32, q
 			mb.typ = typ
 			mb.bModes = modes
 
-			r := d.bReaderCABAC(ca, n, addr)
+			r := d.bReaderCABAC(ca, &n, addr)
 
-			if err := d.decodeBPred(addr, mb, n, h, r); err != nil {
+			if err := d.decodeBPred(addr, mb, &n, h, r); err != nil {
 				return err
 			}
 		} else {
 			intra = true
 
-			if err := d.decodeIntraTypeCABAC(ca, addr, mb, n, ctxMbTypeBIntra); err != nil {
+			if err := d.decodeIntraTypeCABAC(ca, addr, mb, &n, ctxMbTypeBIntra); err != nil {
 				return err
 			}
 		}
@@ -224,18 +224,18 @@ func (d *Decoder) decodeMacroblockCABAC(ca *cabac, h *SliceHeader, addr int32, q
 				}
 			}
 
-			if err := d.decodeInterPredCABAC(ca, h, addr, mb, n); err != nil {
+			if err := d.decodeInterPredCABAC(ca, h, addr, mb, &n); err != nil {
 				return err
 			}
 		} else {
 			intra = true
 
-			if err := d.decodeIntraTypeCABAC(ca, addr, mb, n, ctxMbTypePIntra); err != nil {
+			if err := d.decodeIntraTypeCABAC(ca, addr, mb, &n, ctxMbTypePIntra); err != nil {
 				return err
 			}
 		}
 	} else {
-		if err := d.decodeIntraTypeCABAC(ca, addr, mb, n, ctxMbTypeI); err != nil {
+		if err := d.decodeIntraTypeCABAC(ca, addr, mb, &n, ctxMbTypeI); err != nil {
 			return err
 		}
 	}
@@ -250,26 +250,26 @@ func (d *Decoder) decodeMacroblockCABAC(ca *cabac, h *SliceHeader, addr int32, q
 
 	if intra {
 		if mb.typ == mbTypeI4x4 && d.activePPS.Transform8x8Mode {
-			if ca.decision(ctxTransform8x8+d.transformFlagInc(n)) != 0 {
+			if ca.decision(ctxTransform8x8+d.transformFlagInc(&n)) != 0 {
 				mb.typ = mbTypeI8x8
 				mb.trans8x8 = true
 			}
 		}
 
-		if err := d.decodeIntraPredModesCABAC(ca, addr, mb, n); err != nil {
+		if err := d.decodeIntraPredModesCABAC(ca, addr, mb, &n); err != nil {
 			return err
 		}
 	}
 
 	if mb.typ != mbTypeI16x16 {
-		mb.cbpLuma = uint8(d.decodeCBPLuma(ca, addr, n))
+		mb.cbpLuma = uint8(d.decodeCBPLuma(ca, addr, &n))
 
 		if d.chromaArrayType == 1 || d.chromaArrayType == 2 {
-			mb.cbpChroma = uint8(d.decodeCBPChroma(ca, n))
+			mb.cbpChroma = uint8(d.decodeCBPChroma(ca, &n))
 		}
 
 		if !intra && mb.cbpLuma != 0 && d.activePPS.Transform8x8Mode && d.noSmallParts(mb) {
-			if ca.decision(ctxTransform8x8+d.transformFlagInc(n)) != 0 {
+			if ca.decision(ctxTransform8x8+d.transformFlagInc(&n)) != 0 {
 				mb.trans8x8 = true
 			}
 		}
@@ -289,7 +289,7 @@ func (d *Decoder) decodeMacroblockCABAC(ca *cabac, h *SliceHeader, addr int32, q
 
 	mb.qpY = int8(*qpY)
 
-	if err := d.decodeResidualCABAC(ca, addr, mb, n, res); err != nil {
+	if err := d.decodeResidualCABAC(ca, addr, mb, &n, res); err != nil {
 		return err
 	}
 
@@ -298,7 +298,7 @@ func (d *Decoder) decodeMacroblockCABAC(ca *cabac, h *SliceHeader, addr int32, q
 	return nil
 }
 
-func (d *Decoder) decodeIntraTypeCABAC(ca *cabac, addr int32, mb *mbInfo, n neighbors, base int) error {
+func (d *Decoder) decodeIntraTypeCABAC(ca *cabac, addr int32, mb *mbInfo, n *neighbors, base int) error {
 	mb.intra = true
 
 	inc := 0
@@ -360,7 +360,7 @@ func (d *Decoder) decodeIntraTypeCABAC(ca *cabac, addr int32, mb *mbInfo, n neig
 	return nil
 }
 
-func (d *Decoder) transformFlagInc(n neighbors) int {
+func (d *Decoder) transformFlagInc(n *neighbors) int {
 	inc := 0
 
 	if n.a != mbUnavailable && d.mbs[n.a].trans8x8 {
@@ -374,7 +374,7 @@ func (d *Decoder) transformFlagInc(n neighbors) int {
 	return inc
 }
 
-func (d *Decoder) decodeIntraPredModesCABAC(ca *cabac, addr int32, mb *mbInfo, n neighbors) error {
+func (d *Decoder) decodeIntraPredModesCABAC(ca *cabac, addr int32, mb *mbInfo, n *neighbors) error {
 	switch mb.typ {
 	case mbTypeI4x4:
 		for blk := range 16 {
@@ -433,7 +433,7 @@ func (d *Decoder) chromaModeNonZero(a int32) bool {
 	return m.intra && m.typ != mbTypePCM && m.chromaMode != 0
 }
 
-func (d *Decoder) intraModeCABAC(ca *cabac, n neighbors, addr int32, blk int) int {
+func (d *Decoder) intraModeCABAC(ca *cabac, n *neighbors, addr int32, blk int) int {
 	pred := d.predIntraMode(n, addr, blk)
 
 	if ca.decision(ctxPrevIntraMode) != 0 {
@@ -451,7 +451,7 @@ func (d *Decoder) intraModeCABAC(ca *cabac, n neighbors, addr int32, blk int) in
 	return rem + 1
 }
 
-func (d *Decoder) decodeCBPLuma(ca *cabac, addr int32, n neighbors) int {
+func (d *Decoder) decodeCBPLuma(ca *cabac, addr int32, n *neighbors) int {
 	cbp := 0
 
 	for b8 := range 4 {
@@ -478,8 +478,8 @@ func (d *Decoder) decodeCBPLuma(ca *cabac, addr int32, n neighbors) int {
 }
 
 // cbpLumaCond reports whether the neighbouring 8x8 block carries coefficients.
-func (d *Decoder) cbpLumaCond(n neighbors, addr int32, xN, yN, cbp int) bool {
-	a, blk := d.lumaBlockNeighbor(&n, xN, yN)
+func (d *Decoder) cbpLumaCond(n *neighbors, addr int32, xN, yN, cbp int) bool {
+	a, blk := d.lumaBlockNeighbor(n, xN, yN)
 	if a == mbUnavailable {
 		return true
 	}
@@ -503,7 +503,7 @@ func (d *Decoder) cbpLumaCond(n neighbors, addr int32, xN, yN, cbp int) bool {
 	return m.cbpLuma&(1<<b8) != 0
 }
 
-func (d *Decoder) decodeCBPChroma(ca *cabac, n neighbors) int {
+func (d *Decoder) decodeCBPChroma(ca *cabac, n *neighbors) int {
 	condA := d.cbpChromaCond(n.a, 1)
 	condB := d.cbpChromaCond(n.b, 1)
 
@@ -644,13 +644,13 @@ func (d *Decoder) decodePCMCABAC(ca *cabac, addr int32, mb *mbInfo, qpY *int32) 
 	return nil
 }
 
-func (d *Decoder) refIdxCABAC(ca *cabac, n neighbors, addr int32, x, y, curBlk, numRef, list int) int8 {
+func (d *Decoder) refIdxCABAC(ca *cabac, n *neighbors, addr int32, x, y, curBlk, numRef, list int) int8 {
 	if numRef <= 1 {
 		return 0
 	}
 
 	cond := func(xN, yN int) int {
-		a, blk := d.lumaBlockNeighbor(&n, xN, yN)
+		a, blk := d.lumaBlockNeighbor(n, xN, yN)
 		if a == mbUnavailable {
 			return 0
 		}
@@ -720,7 +720,7 @@ func bypassEGk(ca *cabac, k int) int32 {
 	return v
 }
 
-func (d *Decoder) mvdCABAC(ca *cabac, n neighbors, addr int32, x, y, curBlk, comp, list int) int16 {
+func (d *Decoder) mvdCABAC(ca *cabac, n *neighbors, addr int32, x, y, curBlk, comp, list int) int16 {
 	sum := d.mvdSum(n, addr, x-1, y, curBlk, comp, list) + d.mvdSum(n, addr, x, y-1, curBlk, comp, list)
 
 	inc := 0
@@ -770,8 +770,8 @@ func (d *Decoder) directPart(a int32, blk uint8) bool {
 	return false
 }
 
-func (d *Decoder) mvdSum(n neighbors, addr int32, xN, yN, curBlk, comp, list int) int32 {
-	a, blk := d.lumaBlockNeighbor(&n, xN, yN)
+func (d *Decoder) mvdSum(n *neighbors, addr int32, xN, yN, curBlk, comp, list int) int32 {
+	a, blk := d.lumaBlockNeighbor(n, xN, yN)
 	if a == mbUnavailable {
 		return 0
 	}
@@ -811,7 +811,7 @@ func (d *Decoder) storeMVD(addr int32, x, y, w, h, list int, mvd [2]int16) {
 	}
 }
 
-func (d *Decoder) decodeInterPredCABAC(ca *cabac, h *SliceHeader, addr int32, mb *mbInfo, n neighbors) error {
+func (d *Decoder) decodeInterPredCABAC(ca *cabac, h *SliceHeader, addr int32, mb *mbInfo, n *neighbors) error {
 	numRef := d.numRefIdx(h, 0)
 
 	if mb.typ == mbTypeP8x8 {
@@ -856,7 +856,7 @@ func (d *Decoder) decodeInterPredCABAC(ca *cabac, h *SliceHeader, addr int32, mb
 	return nil
 }
 
-func (d *Decoder) decodeSubPredCABAC(ca *cabac, addr int32, mb *mbInfo, n neighbors, numRef int) error {
+func (d *Decoder) decodeSubPredCABAC(ca *cabac, addr int32, mb *mbInfo, n *neighbors, numRef int) error {
 	d.clearMV(addr, 0, 0, 16, 16)
 
 	for i := range 4 {
@@ -946,9 +946,9 @@ func (d *Decoder) cbfCond(a int32, curIntra bool, get func(*mbInfo) bool) int {
 	return 0
 }
 
-func (d *Decoder) cbfIncLuma(n neighbors, addr int32, mb *mbInfo, x, y int) int {
+func (d *Decoder) cbfIncLuma(n *neighbors, addr int32, mb *mbInfo, x, y int) int {
 	get := func(xN, yN int) int {
-		a, blk := d.lumaBlockNeighbor(&n, xN, yN)
+		a, blk := d.lumaBlockNeighbor(n, xN, yN)
 		if a == curMb {
 			if mb.nz[blk] != 0 {
 				return 1
@@ -963,9 +963,9 @@ func (d *Decoder) cbfIncLuma(n neighbors, addr int32, mb *mbInfo, x, y int) int 
 	return get(x-1, y) + 2*get(x, y-1)
 }
 
-func (d *Decoder) cbfIncChroma(n neighbors, addr int32, mb *mbInfo, x, y, comp int) int {
+func (d *Decoder) cbfIncChroma(n *neighbors, addr int32, mb *mbInfo, x, y, comp int) int {
 	get := func(xN, yN int) int {
-		a, blk := d.chromaBlockNeighbor(&n, xN, yN, d.mbWidthC, d.mbHeightC)
+		a, blk := d.chromaBlockNeighbor(n, xN, yN, d.mbWidthC, d.mbHeightC)
 
 		i := 16 + comp*16 + int(blk)
 
@@ -983,7 +983,7 @@ func (d *Decoder) cbfIncChroma(n neighbors, addr int32, mb *mbInfo, x, y, comp i
 	return get(x-1, y) + 2*get(x, y-1)
 }
 
-func (d *Decoder) cbfIncDC(n neighbors, mb *mbInfo, bit uint8, i16 bool) int {
+func (d *Decoder) cbfIncDC(n *neighbors, mb *mbInfo, bit uint8, i16 bool) int {
 	get := func(a int32) int {
 		if a != mbUnavailable && i16 && d.mbs[a].typ != mbTypeI16x16 && d.mbs[a].typ != mbTypePCM {
 			return 0
@@ -1115,7 +1115,7 @@ func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCo
 	}
 }
 
-func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n neighbors, res *mbResidual) error {
+func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n *neighbors, res *mbResidual) error {
 	*res = mbResidual{}
 
 	if mb.typ == mbTypeI16x16 {
@@ -1202,7 +1202,7 @@ func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n neigh
 }
 
 // bMbTypeCABAC is the B slice branch of Table 9-37.
-func (d *Decoder) bMbTypeCABAC(ca *cabac, n neighbors) (uint32, bool) {
+func (d *Decoder) bMbTypeCABAC(ca *cabac, n *neighbors) (uint32, bool) {
 	inc := 0
 
 	if n.a != mbUnavailable && !d.mbs[n.a].skipped && d.mbs[n.a].typ != mbTypeBDirect {
@@ -1268,7 +1268,7 @@ func (d *Decoder) bSubTypeCABAC(ca *cabac) uint8 {
 	return uint8(t)
 }
 
-func (d *Decoder) bReaderCABAC(ca *cabac, n neighbors, addr int32) bReader {
+func (d *Decoder) bReaderCABAC(ca *cabac, n *neighbors, addr int32) bReader {
 	return bReader{
 		refIdx: func(x, y, curBlk, numRef, list int) int8 {
 			return d.refIdxCABAC(ca, n, addr, x, y, curBlk, numRef, list)

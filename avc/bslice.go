@@ -31,7 +31,7 @@ func usesList(mode, list int) bool {
 	return mode == predBi || mode == list
 }
 
-func (d *Decoder) decodeBPred(addr int32, mb *mbInfo, n neighbors, h *SliceHeader, r bReader) error {
+func (d *Decoder) decodeBPred(addr int32, mb *mbInfo, n *neighbors, h *SliceHeader, r bReader) error {
 	d.clearMV(addr, 0, 0, 16, 16)
 
 	if mb.typ == mbTypeBDirect {
@@ -122,7 +122,7 @@ func (d *Decoder) decodeBPred(addr int32, mb *mbInfo, n neighbors, h *SliceHeade
 	return nil
 }
 
-func (d *Decoder) decodeBSubPred(addr int32, mb *mbInfo, n neighbors, h *SliceHeader, r bReader) error {
+func (d *Decoder) decodeBSubPred(addr int32, mb *mbInfo, n *neighbors, h *SliceHeader, r bReader) error {
 	numRef := [2]int{d.numRefIdx(h, 0), d.numRefIdx(h, 1)}
 
 	var refIdx [4][2]int8

@@ -509,7 +509,7 @@ func (d *Decoder) decodeMacroblock(c *getBits, h *SliceHeader, addr int32, qpY *
 				},
 			}
 
-			if err := d.decodeBPred(addr, mb, n, h, r); err != nil {
+			if err := d.decodeBPred(addr, mb, &n, h, r); err != nil {
 				return err
 			}
 		} else {
@@ -650,11 +650,11 @@ func (d *Decoder) decodeIntraPredModes(c *getBits, addr int32, mb *mbInfo) error
 	switch mb.typ {
 	case mbTypeI4x4:
 		for blk := range 16 {
-			mb.i4Modes[blk] = int8(d.intraPredMode(c, n, addr, mb, blk))
+			mb.i4Modes[blk] = int8(d.intraPredMode(c, &n, addr, mb, blk))
 		}
 	case mbTypeI8x8:
 		for blk8 := range 4 {
-			m := int8(d.intraPredMode8x8(c, n, addr, mb, blk8))
+			m := int8(d.intraPredMode8x8(c, &n, addr, mb, blk8))
 
 			for k := range 4 {
 				mb.i4Modes[blk8*4+k] = m
@@ -679,11 +679,11 @@ func (d *Decoder) decodeIntraPredModes(c *getBits, addr int32, mb *mbInfo) error
 }
 
 // predIntraMode is 8.3.1.1.
-func (d *Decoder) predIntraMode(n neighbors, addr int32, blk int) int {
+func (d *Decoder) predIntraMode(n *neighbors, addr int32, blk int) int {
 	x, y := int(blk4x4X[blk]), int(blk4x4Y[blk])
 
 	lookup := func(xN, yN int) (mode int, avail, inter bool) {
-		a, b := d.lumaBlockNeighbor(&n, xN, yN)
+		a, b := d.lumaBlockNeighbor(n, xN, yN)
 		if a == mbUnavailable {
 			return 0, false, false
 		}
@@ -715,7 +715,7 @@ func (d *Decoder) predIntraMode(n neighbors, addr int32, blk int) int {
 	return min(ma, mb)
 }
 
-func (d *Decoder) intraPredMode(c *getBits, n neighbors, addr int32, mb *mbInfo, blk int) int {
+func (d *Decoder) intraPredMode(c *getBits, n *neighbors, addr int32, mb *mbInfo, blk int) int {
 	pred := d.predIntraMode(n, addr, blk)
 
 	if c.bit() != 0 {
@@ -730,7 +730,7 @@ func (d *Decoder) intraPredMode(c *getBits, n neighbors, addr int32, mb *mbInfo,
 	return rem + 1
 }
 
-func (d *Decoder) intraPredMode8x8(c *getBits, n neighbors, addr int32, mb *mbInfo, blk8 int) int {
+func (d *Decoder) intraPredMode8x8(c *getBits, n *neighbors, addr int32, mb *mbInfo, blk8 int) int {
 	pred := d.predIntraMode(n, addr, blk8*4)
 
 	if c.bit() != 0 {
@@ -791,7 +791,7 @@ func (d *Decoder) decodePCM(c *getBits, addr int32, mb *mbInfo, qpY *int32) erro
 	return nil
 }
 
-func (d *Decoder) blockNC(n neighbors, addr int32, x, y, comp int) int {
+func (d *Decoder) blockNC(n *neighbors, addr int32, x, y, comp int) int {
 	get := func(xN, yN int) int {
 		var (
 			a   int32
@@ -799,9 +799,9 @@ func (d *Decoder) blockNC(n neighbors, addr int32, x, y, comp int) int {
 		)
 
 		if comp == 0 {
-			a, blk = d.lumaBlockNeighbor(&n, xN, yN)
+			a, blk = d.lumaBlockNeighbor(n, xN, yN)
 		} else {
-			a, blk = d.chromaBlockNeighbor(&n, xN, yN, d.mbWidthC, d.mbHeightC)
+			a, blk = d.chromaBlockNeighbor(n, xN, yN, d.mbWidthC, d.mbHeightC)
 		}
 
 		if a == mbUnavailable {
@@ -848,7 +848,7 @@ func (d *Decoder) decodeResidual(c *getBits, addr int32, mb *mbInfo, res *mbResi
 	*res = mbResidual{}
 
 	if mb.typ == mbTypeI16x16 {
-		nC := d.blockNC(n, addr, 0, 0, 0)
+		nC := d.blockNC(&n, addr, 0, 0, 0)
 
 		if err := d.residualBlockCAVLC(c, &b, nC, 16); err != nil {
 			return err
@@ -868,7 +868,7 @@ func (d *Decoder) decodeResidual(c *getBits, addr int32, mb *mbInfo, res *mbResi
 			blk := blk8*4 + k
 			x, y := int(blk4x4X[blk]), int(blk4x4Y[blk])
 
-			nC := d.blockNC(n, addr, x, y, 0)
+			nC := d.blockNC(&n, addr, x, y, 0)
 
 			maxCoeff, start := 16, 0
 			if mb.typ == mbTypeI16x16 {
@@ -925,7 +925,7 @@ func (d *Decoder) decodeResidual(c *getBits, addr int32, mb *mbInfo, res *mbResi
 			for blk := range d.chromaBlocks {
 				x, y := blk%2*4, blk/2*4
 
-				nC := d.blockNC(n, addr, x, y, comp+1)
+				nC := d.blockNC(&n, addr, x, y, comp+1)
 
 				if err := d.residualBlockCAVLC(c, &b, nC, 15); err != nil {
 					return err
@@ -1022,7 +1022,7 @@ func (d *Decoder) decodePSkip(addr int32, mb *mbInfo, qpY int32) {
 	*mb = mbInfo{sliceID: d.sliceID, typ: mbTypePSkip, qpY: int8(qpY), field: d.curField}
 
 	n := d.mbNeighbors(addr)
-	mv := d.skipMV(n, addr)
+	mv := d.skipMV(&n, addr)
 
 	d.clearMV(addr, 0, 0, 16, 16)
 	d.storeMV(addr, 0, 0, 16, 16, 0, mv, 0, d.refIdent(0, 0))
@@ -1035,7 +1035,7 @@ func (d *Decoder) decodeInterPred(c *getBits, h *SliceHeader, addr int32, mb *mb
 	numRef := d.numRefIdx(h, 0)
 
 	if mb.typ == mbTypeP8x8 {
-		return d.decodeSubPred(c, addr, mb, n, numRef)
+		return d.decodeSubPred(c, addr, mb, &n, numRef)
 	}
 
 	parts := mbParts[mb.typ]
@@ -1058,7 +1058,7 @@ func (d *Decoder) decodeInterPred(c *getBits, h *SliceHeader, addr int32, mb *mb
 	for i, p := range parts {
 		blk := int(blk4x4Idx[p.y/4][p.x/4])
 
-		pred := d.predMV(n, addr, p.x, p.y, p.w, p.h, refIdx[i], blk, 0)
+		pred := d.predMV(&n, addr, p.x, p.y, p.w, p.h, refIdx[i], blk, 0)
 
 		mv := [2]int16{pred[0] + int16(c.se()), pred[1] + int16(c.se())}
 
@@ -1074,7 +1074,7 @@ func (d *Decoder) decodeInterPred(c *getBits, h *SliceHeader, addr int32, mb *mb
 	return nil
 }
 
-func (d *Decoder) decodeSubPred(c *getBits, addr int32, mb *mbInfo, n neighbors, numRef int) error {
+func (d *Decoder) decodeSubPred(c *getBits, addr int32, mb *mbInfo, n *neighbors, numRef int) error {
 	d.clearMV(addr, 0, 0, 16, 16)
 
 	var sub [4]uint8
