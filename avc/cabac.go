@@ -1,5 +1,28 @@
 package avc
 
+// stateLPS and stateMPS are Table 9-45 and lpsRange is Table 9-44, each
+// indexed by the whole state byte.
+var (
+	stateLPS [128]uint8
+	stateMPS [128]uint8
+	lpsRange [128][4]uint8
+)
+
+func init() {
+	for s := range 128 {
+		pStateIdx, valMPS := uint8(s>>1), uint8(s&1)
+
+		lps := valMPS
+		if pStateIdx == 0 {
+			lps = 1 - valMPS
+		}
+
+		stateLPS[s] = transIdxLPS[pStateIdx]<<1 | lps
+		stateMPS[s] = transIdxMPS[pStateIdx]<<1 | valMPS
+		lpsRange[s] = rangeTabLPS[pStateIdx]
+	}
+}
+
 type cabac struct {
 	state [1024]uint8
 
@@ -82,32 +105,25 @@ func (c *cabac) renorm() {
 
 func (c *cabac) decision(ctxIdx int) uint32 {
 	s := c.state[ctxIdx]
-	pStateIdx := s >> 1
-	valMPS := uint32(s & 1)
 
-	lps := uint32(rangeTabLPS[pStateIdx][c.codIRange>>6&3])
+	lps := uint32(lpsRange[s][c.codIRange>>6&3])
 	c.codIRange -= lps
 
-	var binVal uint32
-
 	if c.codIOffset >= c.codIRange {
-		binVal = 1 - valMPS
 		c.codIOffset -= c.codIRange
 		c.codIRange = lps
+		c.state[ctxIdx] = stateLPS[s]
 
-		if pStateIdx == 0 {
-			valMPS = 1 - valMPS
-		}
+		c.renorm()
 
-		c.state[ctxIdx] = transIdxLPS[pStateIdx]<<1 | uint8(valMPS)
-	} else {
-		binVal = valMPS
-		c.state[ctxIdx] = transIdxMPS[pStateIdx]<<1 | uint8(valMPS)
+		return uint32(^s & 1)
 	}
+
+	c.state[ctxIdx] = stateMPS[s]
 
 	c.renorm()
 
-	return binVal
+	return uint32(s & 1)
 }
 
 func (c *cabac) bypass() uint32 {
