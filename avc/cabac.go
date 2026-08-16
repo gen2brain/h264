@@ -1,14 +1,24 @@
 package avc
 
-// stateLPS and stateMPS are Table 9-45 and lpsRange is Table 9-44, each
-// indexed by the whole state byte.
-var (
-	stateLPS [128]uint8
-	stateMPS [128]uint8
-	lpsRange [128][4]uint8
-)
+// cabacTables is Table 9-44 indexed by the whole state byte and Table 9-45 by
+// that byte and the decoded bin, beside the renormalisation count of 9.3.3.2.2
+// indexed by a whole codIRange. The three sit in one object so that assembly
+// reaches them from one base.
+type cabacTables struct {
+	lpsRange  [128][4]uint8
+	stateNext [256]uint8
+	normShift [512]uint8
+}
+
+var cabacTab cabacTables
 
 func init() {
+	for r := 1; r < len(cabacTab.normShift); r++ {
+		for v := r; v < 256; v <<= 1 {
+			cabacTab.normShift[r]++
+		}
+	}
+
 	for s := range 128 {
 		pStateIdx, valMPS := uint8(s>>1), uint8(s&1)
 
@@ -17,9 +27,9 @@ func init() {
 			lps = 1 - valMPS
 		}
 
-		stateLPS[s] = transIdxLPS[pStateIdx]<<1 | lps
-		stateMPS[s] = transIdxMPS[pStateIdx]<<1 | valMPS
-		lpsRange[s] = rangeTabLPS[pStateIdx]
+		cabacTab.stateNext[s<<1] = transIdxMPS[pStateIdx]<<1 | valMPS
+		cabacTab.stateNext[s<<1|1] = transIdxLPS[pStateIdx]<<1 | lps
+		cabacTab.lpsRange[s] = rangeTabLPS[pStateIdx]
 	}
 }
 
@@ -106,20 +116,20 @@ func (c *cabac) renorm() {
 func (c *cabac) decision(ctxIdx int) uint32 {
 	s := c.state[ctxIdx]
 
-	lps := uint32(lpsRange[s][c.codIRange>>6&3])
+	lps := uint32(cabacTab.lpsRange[s][c.codIRange>>6&3])
 	c.codIRange -= lps
 
 	if c.codIOffset >= c.codIRange {
 		c.codIOffset -= c.codIRange
 		c.codIRange = lps
-		c.state[ctxIdx] = stateLPS[s]
+		c.state[ctxIdx] = cabacTab.stateNext[int(s)<<1|1]
 
 		c.renorm()
 
 		return uint32(^s & 1)
 	}
 
-	c.state[ctxIdx] = stateMPS[s]
+	c.state[ctxIdx] = cabacTab.stateNext[int(s)<<1]
 
 	c.renorm()
 

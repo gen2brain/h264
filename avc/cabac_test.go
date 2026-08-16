@@ -3,6 +3,7 @@ package avc
 import (
 	"math/rand/v2"
 	"testing"
+	"unsafe"
 )
 
 type cabacEncoder struct {
@@ -293,6 +294,38 @@ func TestInitState(t *testing.T) {
 						initType, qp, i, c.state[i], want, pre)
 				}
 			}
+		}
+	}
+}
+
+// TestCABACLayout guards the offsets the cabac_*.s files hold as constants.
+func TestCABACLayout(t *testing.T) {
+	var (
+		c cabac
+		p cabacTables
+	)
+
+	if unsafe.Sizeof(c.pos) != 8 {
+		t.Skip("the assembly is 64-bit only")
+	}
+
+	for _, f := range []struct {
+		name string
+		got  uintptr
+		want uintptr
+	}{
+		{"cabac.state", unsafe.Offsetof(c.state), 0},
+		{"cabac.codIRange", unsafe.Offsetof(c.codIRange), 1024},
+		{"cabac.codIOffset", unsafe.Offsetof(c.codIOffset), 1028},
+		{"cabac.data", unsafe.Offsetof(c.data), 1032},
+		{"cabac.pos", unsafe.Offsetof(c.pos), 1056},
+		{"cabac.err", unsafe.Offsetof(c.err), 1064},
+		{"cabacTables.lpsRange", unsafe.Offsetof(p.lpsRange), 0},
+		{"cabacTables.stateNext", unsafe.Offsetof(p.stateNext), 512},
+		{"cabacTables.normShift", unsafe.Offsetof(p.normShift), 768},
+	} {
+		if f.got != f.want {
+			t.Errorf("%s is at %d, the assembly reads %d", f.name, f.got, f.want)
 		}
 	}
 }
