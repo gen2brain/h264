@@ -27,8 +27,15 @@ var qpcTable = [52]int32{
 	39, 39,
 }
 
-func chromaQP(qpY, offset int32) int32 {
-	return qpcTable[clip3(0, 51, qpY+offset)]
+// chromaQP is QPc of Table 8-15, which 8.7.2.2 wants without QpBdOffsetC and
+// 8.5.8 wants with it.
+func chromaQP(qpY, offset, bdOffsetC int32) int32 {
+	qpi := clip3(-bdOffsetC, 51, qpY+offset)
+	if qpi < 0 {
+		return qpi
+	}
+
+	return qpcTable[qpi]
 }
 
 // levelScale holds the products of 8.5.9 in raster order.

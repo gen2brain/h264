@@ -182,6 +182,9 @@ type Decoder struct {
 	mvStepC               int
 	mbWidthC, mbHeightC   int
 	chromaBlocks          int
+	maxY, maxC            int32
+	bdOffsetY, bdOffsetC  int32
+	shiftY, shiftC        uint32
 
 	scale levelScale
 
@@ -354,6 +357,12 @@ func (d *Decoder) activate(s *SPS, p *PPS) error {
 	d.mbWidthC, d.mbHeightC = int(s.MbWidthC()), int(s.MbHeightC())
 	d.chromaBlocks = d.mbWidthC * d.mbHeightC / 16
 	d.chromaDCShift = 2 - (d.subWShift + d.subHShift)
+	d.maxY = 1<<s.BitDepthY() - 1
+	d.maxC = 1<<s.BitDepthC() - 1
+	d.bdOffsetY = 6 * int32(s.BitDepthLumaMinus8)
+	d.bdOffsetC = 6 * int32(s.BitDepthChromaMinus8)
+	d.shiftY = uint32(s.BitDepthLumaMinus8)
+	d.shiftC = uint32(s.BitDepthChromaMinus8)
 	d.mbWidth = int32(w)
 	d.frameMbHeight = int32(h)
 

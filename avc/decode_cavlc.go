@@ -350,7 +350,7 @@ func (d *Decoder) decodeSliceDataCAVLC(nal NALUnit, h *SliceHeader) error {
 	c.skip(h.headerBits)
 
 	qpY := 26 + d.activePPS.PicInitQpMinus26 + h.SliceQpDelta
-	if qpY < 0 || qpY > 51 {
+	if qpY < -d.bdOffsetY || qpY > 51 {
 		return errInvalidf("slice quantiser %d", qpY)
 	}
 
@@ -630,7 +630,7 @@ func (d *Decoder) decodeMacroblock(c *getBits, h *SliceHeader, addr int32, qpY *
 			return errInvalidf("mb_qp_delta %d", delta)
 		}
 
-		*qpY = (*qpY + delta + 52) % 52
+		*qpY = (*qpY+delta+52+2*d.bdOffsetY)%(52+d.bdOffsetY) - d.bdOffsetY
 	}
 
 	mb.qpY = int8(*qpY)
@@ -751,11 +751,13 @@ func (d *Decoder) decodePCM(c *getBits, addr int32, mb *mbInfo, qpY *int32) erro
 	p := d.lay.pic
 	px, py := d.lay.x, d.lay.y
 
+	bdY, bdC := int(d.activeSPS.BitDepthY()), int(d.activeSPS.BitDepthC())
+
 	for y := range 16 {
 		row := p.Y[(py+y)*p.StrideY+px:]
 
 		for x := range 16 {
-			row[x] = uint8(c.bits(8))
+			row[x] = uint8(c.bits(bdY))
 		}
 	}
 
@@ -767,7 +769,7 @@ func (d *Decoder) decodePCM(c *getBits, addr int32, mb *mbInfo, qpY *int32) erro
 			row := plane[(cy+y)*p.StrideC+cx:]
 
 			for x := range wc {
-				row[x] = uint8(c.bits(8))
+				row[x] = uint8(c.bits(bdC))
 			}
 		}
 	}

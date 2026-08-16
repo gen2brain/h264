@@ -36,6 +36,8 @@ func testDeblockChroma(t *testing.T, column bool) {
 				alphaC:  int32(alphaTable[idx]),
 				betaC:   int32(betaTable[idx]),
 				indexAC: idx,
+				maxY:    255,
+				maxC:    255,
 			}
 
 			for _, bs := range [][4]int32{
@@ -104,6 +106,8 @@ func testDeblockLuma(t *testing.T, column bool) {
 				alphaY:  int32(alphaTable[idx]),
 				betaY:   int32(betaTable[idx]),
 				indexAY: idx,
+				maxY:    255,
+				maxC:    255,
 			}
 
 			for _, bs := range [][4]int32{

@@ -5,6 +5,9 @@ type edgeParams struct {
 	alphaC, betaC int32
 	indexAY       int
 	indexAC       int
+
+	shiftY, shiftC uint32
+	maxY, maxC     int32
 }
 
 func (d *Decoder) filterParams(qpP, qpQ int32, h *sliceParams, chromaOff int32) edgeParams {
@@ -15,18 +18,21 @@ func (d *Decoder) filterParams(qpP, qpQ int32, h *sliceParams, chromaOff int32) 
 	ia := clip3(0, 51, qav+h.alphaOffset)
 	ib := clip3(0, 51, qav+h.betaOffset)
 
-	e.indexAY = int(ia)
-	e.alphaY = int32(alphaTable[ia])
-	e.betaY = int32(betaTable[ib])
+	e.shiftY, e.shiftC = d.shiftY, d.shiftC
+	e.maxY, e.maxC = d.maxY, d.maxC
 
-	qc := (chromaQP(qpP, chromaOff) + chromaQP(qpQ, chromaOff) + 1) >> 1
+	e.indexAY = int(ia)
+	e.alphaY = int32(alphaTable[ia]) << d.shiftY
+	e.betaY = int32(betaTable[ib]) << d.shiftY
+
+	qc := (chromaQP(qpP, chromaOff, d.bdOffsetC) + chromaQP(qpQ, chromaOff, d.bdOffsetC) + 1) >> 1
 
 	ica := clip3(0, 51, qc+h.alphaOffset)
 	icb := clip3(0, 51, qc+h.betaOffset)
 
 	e.indexAC = int(ica)
-	e.alphaC = int32(alphaTable[ica])
-	e.betaC = int32(betaTable[icb])
+	e.alphaC = int32(alphaTable[ica]) << d.shiftC
+	e.betaC = int32(betaTable[icb]) << d.shiftC
 
 	return e
 }
@@ -170,8 +176,8 @@ func filterLumaNormal(ps []uint8, pOff, pStep int, qs []uint8, qOff, qStep int, 
 
 	delta := clip3(-tc, tc, (((q0-p0)<<2)+(p1-q1)+4)>>3)
 
-	ps[pOff] = uint8(clip1(p0+delta, 255))
-	qs[qOff] = uint8(clip1(q0-delta, 255))
+	ps[pOff] = uint8(clip1(p0+delta, e.maxY))
+	qs[qOff] = uint8(clip1(q0-delta, e.maxY))
 
 	if ap < e.betaY {
 		ps[pOff+pStep] = uint8(p1 + clip3(-tc0, tc0, (p2+((p0+q0+1)>>1)-(p1<<1))>>1))
@@ -232,12 +238,12 @@ func filterChroma(ps []uint8, pOff, pStep int, qs []uint8, qOff, qStep int, bS i
 		return
 	}
 
-	tc := int32(tc0Table[e.indexAC][bS-1]) + 1
+	tc := int32(tc0Table[e.indexAC][bS-1])<<e.shiftC + 1
 
 	delta := clip3(-tc, tc, (((q0-p0)<<2)+(p1-q1)+4)>>3)
 
-	ps[pOff] = uint8(clip1(p0+delta, 255))
-	qs[qOff] = uint8(clip1(q0-delta, 255))
+	ps[pOff] = uint8(clip1(p0+delta, e.maxC))
+	qs[qOff] = uint8(clip1(q0-delta, e.maxC))
 }
 
 // filterLumaEdge filters the sixteen lines of one luma edge.
@@ -289,7 +295,7 @@ func rowStrengths(bs *[4]int32, e *edgeParams) (uint64, bool) {
 		case bS == 4:
 			strong = true
 		case bS != 0:
-			t = uint64(tc0Table[e.indexAY][bS-1])
+			t = uint64(int32(tc0Table[e.indexAY][bS-1]) << e.shiftY)
 		}
 
 		tc |= t << (16 * g)
@@ -316,7 +322,7 @@ func filterLumaEdgeGo(pix []uint8, off, pStep, step int, bs *[4]int32, e *edgePa
 			continue
 		}
 
-		tc0 := int32(tc0Table[e.indexAY][bS-1])
+		tc0 := int32(tc0Table[e.indexAY][bS-1]) << e.shiftY
 
 		for range 4 {
 			filterLumaNormal(pix, o+pStep, pStep, pix, o, -pStep, tc0, e)
@@ -338,7 +344,7 @@ func chromaStrengths(bs *[4]int32, e *edgeParams) uint64 {
 		case bS == 4:
 			v = 0xfffe
 		case bS != 0:
-			v = uint64(tc0Table[e.indexAC][bS-1] + 1)
+			v = uint64(int32(tc0Table[e.indexAC][bS-1])<<e.shiftC + 1)
 		}
 
 		tc |= v << (16 * g)
@@ -394,7 +400,7 @@ func filterLumaLine(ps []uint8, pOff, pStep int, qs []uint8, qOff, qStep int,
 		return
 	}
 
-	filterLumaNormal(ps, pOff, pStep, qs, qOff, qStep, int32(tc0Table[e.indexAY][bS-1]), e)
+	filterLumaNormal(ps, pOff, pStep, qs, qOff, qStep, int32(tc0Table[e.indexAY][bS-1])<<e.shiftY, e)
 }
 
 func (d *Decoder) deblockPicture(slices []sliceParams) {
@@ -431,7 +437,7 @@ func (d *Decoder) lumaLine(pl mbLayout, px, py int, ql mbLayout, qx, qy int,
 	}
 
 	filterLumaNormal(pl.pic.Y, pOff, pStep, ql.pic.Y, qOff, qStep,
-		int32(tc0Table[e.indexAY][bS-1]), e)
+		int32(tc0Table[e.indexAY][bS-1])<<e.shiftY, e)
 }
 
 func (d *Decoder) chromaLine(pl mbLayout, px, py int, ql mbLayout, qx, qy, comp int,
@@ -581,7 +587,7 @@ func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, e *[2]edgeP
 func (d *Decoder) filterChromaMbEdge(pix []uint8, off, pStep, step int, bs *[4]int32,
 	e *edgeParams, vertical bool,
 ) {
-	if !vertical || d.subHShift != 0 {
+	if !vertical || d.subHeightC == 2 {
 		filterChromaEdge(pix, off, pStep, step, bs, e)
 
 		return

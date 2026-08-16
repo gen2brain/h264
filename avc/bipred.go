@@ -124,7 +124,7 @@ func (d *Decoder) predictPart(addr int32, x, y, w, h int, m mvInfo) {
 	w0, w1, o0, o1, logWD := d.biWeights(m.refIdx[0], m.refIdx[1])
 
 	combine(cur.Y, py*cur.StrideY+px, cur.StrideY, b0[:], b1[:], w, h,
-		w0, w1, o0, o1, logWD, 255)
+		w0, w1, o0, o1, logWD, d.maxY)
 
 	if cur.WidthC == 0 {
 		return
@@ -145,7 +145,7 @@ func (d *Decoder) predictPart(addr int32, x, y, w, h int, m mvInfo) {
 		}
 
 		combine(dst, cyp*cur.StrideC+cxp, cur.StrideC, b0[:], b1[:], cw, ch,
-			w0, w1, o0, o1, logWD, 255)
+			w0, w1, o0, o1, logWD, d.maxC)
 	}
 }
 

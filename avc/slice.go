@@ -315,6 +315,10 @@ func (h *SliceHeader) parsePredWeightTable(c *getBits, sps *SPS) {
 		h.ChromaLog2WeightDenom = c.ue()
 	}
 
+	// 8.4.2.3.2 scales the offsets by the bit depth.
+	shiftY := uint32(sps.BitDepthLumaMinus8)
+	shiftC := uint32(sps.BitDepthChromaMinus8)
+
 	read := func(n int) []predWeight {
 		w := make([]predWeight, n)
 
@@ -325,13 +329,13 @@ func (h *SliceHeader) parsePredWeightTable(c *getBits, sps *SPS) {
 
 			if c.bit() != 0 {
 				w[i].lumaWeight = c.se()
-				w[i].lumaOffset = c.se()
+				w[i].lumaOffset = c.se() << shiftY
 			}
 
 			if chroma && c.bit() != 0 {
 				for j := range 2 {
 					w[i].chromaWeight[j] = c.se()
-					w[i].chromaOffset[j] = c.se()
+					w[i].chromaOffset[j] = c.se() << shiftC
 				}
 			}
 

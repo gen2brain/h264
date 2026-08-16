@@ -200,13 +200,13 @@ func (d *Decoder) reconstruct(n *neighbors, addr int32, mb *mbInfo, res *mbResid
 	case mbTypePCM:
 		return
 	case mbTypeI16x16:
-		d.reconI16x16(n, lay, mb, res, qpY)
+		d.reconI16x16(n, lay, mb, res, qpY+d.bdOffsetY)
 	case mbTypeI8x8:
-		d.reconI8x8(n, lay, mb, res, qpY)
+		d.reconI8x8(n, lay, mb, res, qpY+d.bdOffsetY)
 	case mbTypeI4x4:
-		d.reconI4x4(n, lay, mb, res, qpY)
+		d.reconI4x4(n, lay, mb, res, qpY+d.bdOffsetY)
 	default:
-		d.reconInter(addr, mb, res, px, py, qpY)
+		d.reconInter(addr, mb, res, px, py, qpY+d.bdOffsetY)
 		d.reconChromaResidual(addr, mb, res, px, py, qpY)
 
 		return
@@ -226,7 +226,7 @@ func (d *Decoder) reconI4x4(n *neighbors, lay mbLayout, mb *mbInfo, res *mbResid
 		r := d.lumaRefs(n, bx, by, blk, 4)
 
 		off := y*p.StrideY + x
-		predIntra4x4(p.Y, off, p.StrideY, int(mb.i4Modes[blk]), &r, 255)
+		predIntra4x4(p.Y, off, p.StrideY, int(mb.i4Modes[blk]), &r, d.maxY)
 
 		if mb.cbpLuma&(1<<(blk/4)) == 0 {
 			continue
@@ -236,7 +236,7 @@ func (d *Decoder) reconI4x4(n *neighbors, lay mbLayout, mb *mbInfo, res *mbResid
 
 		dequant4x4(&b, scale, qpY)
 		idct4x4(&b)
-		addResidual4x4(p.Y, off, p.StrideY, &b, 255)
+		addResidual4x4(p.Y, off, p.StrideY, &b, d.maxY)
 	}
 }
 
@@ -251,7 +251,7 @@ func (d *Decoder) reconI8x8(n *neighbors, lay mbLayout, mb *mbInfo, res *mbResid
 		r := d.lumaRefs(n, bx, by, blk8*4, 8)
 
 		off := y*p.StrideY + x
-		predIntra8x8(p.Y, off, p.StrideY, int(mb.i4Modes[blk8*4]), &r, 255)
+		predIntra8x8(p.Y, off, p.StrideY, int(mb.i4Modes[blk8*4]), &r, d.maxY)
 
 		if mb.cbpLuma&(1<<blk8) == 0 {
 			continue
@@ -261,7 +261,7 @@ func (d *Decoder) reconI8x8(n *neighbors, lay mbLayout, mb *mbInfo, res *mbResid
 
 		dequant8x8(&b, scale, qpY)
 		idct8x8(&b)
-		addResidual8x8(p.Y, off, p.StrideY, &b, 255)
+		addResidual8x8(p.Y, off, p.StrideY, &b, d.maxY)
 	}
 }
 
@@ -288,7 +288,7 @@ func (d *Decoder) reconI16x16(n *neighbors, lay mbLayout, mb *mbInfo, res *mbRes
 	}
 
 	off := py*p.StrideY + px
-	predIntra16x16(p.Y, off, p.StrideY, int(mb.i16Mode), &r, 255)
+	predIntra16x16(p.Y, off, p.StrideY, int(mb.i16Mode), &r, d.maxY)
 
 	dc := res.lumaDC
 
@@ -311,7 +311,7 @@ func (d *Decoder) reconI16x16(n *neighbors, lay mbLayout, mb *mbInfo, res *mbRes
 		x := px + int(blk4x4X[blk])
 		y := py + int(blk4x4Y[blk])
 
-		addResidual4x4(p.Y, y*p.StrideY+x, p.StrideY, &b, 255)
+		addResidual4x4(p.Y, y*p.StrideY+x, p.StrideY, &b, d.maxY)
 	}
 }
 
@@ -370,13 +370,13 @@ func (d *Decoder) reconChroma(n *neighbors, lay mbLayout, mb *mbInfo, res *mbRes
 		}
 
 		predIntraChroma(plane, cy*p.StrideC+cx, p.StrideC, int(mb.chromaMode), &r,
-			w, h, d.chromaArrayType, 255)
+			w, h, d.chromaArrayType, d.maxC)
 
 		if mb.cbpChroma == 0 {
 			continue
 		}
 
-		qpC := chromaQP(qpY, offset)
+		qpC := chromaQP(qpY, offset, d.bdOffsetC) + d.bdOffsetC
 		scale := &d.scale.l4[1+comp][qpC%6]
 
 		d.chromaDCTransform(res.chromaDC[comp][:d.chromaBlocks], 1+comp, qpC)
@@ -397,7 +397,7 @@ func (d *Decoder) reconChroma(n *neighbors, lay mbLayout, mb *mbInfo, res *mbRes
 			x := cx + blk%2*4
 			y := cy + blk/2*4
 
-			addResidual4x4(plane, y*p.StrideC+x, p.StrideC, &b, 255)
+			addResidual4x4(plane, y*p.StrideC+x, p.StrideC, &b, d.maxC)
 		}
 	}
 }
@@ -459,7 +459,7 @@ func (d *Decoder) predictLuma(r refPic, dst []uint8, off, stride, x, y, w, h int
 	fx, fy := int(mv[0]&3), int(mv[1]&3)
 
 	predLuma(dst, off, stride, ref.Y, ref.StrideY, ref.Width, ref.Height,
-		sx, sy, fx, fy, w, h, 255)
+		sx, sy, fx, fy, w, h, d.maxY)
 }
 
 func (d *Decoder) predictChroma(r refPic, dst []uint8, off, stride, x, y, w, h int, mv [2]int16, comp int) {
@@ -542,7 +542,7 @@ func (d *Decoder) motionCompensate(r refPic, x, y, w, h int, mv [2]int16, refIdx
 
 		d.predictLuma(r, tmp[:], 0, w, x, y, w, h, mv)
 		applyWeight(cur.Y, py*cur.StrideY+px, cur.StrideY, tmp[:], w, h,
-			wt.lumaWeight, wt.lumaOffset, d.lumaDenom, 255)
+			wt.lumaWeight, wt.lumaOffset, d.lumaDenom, d.maxY)
 	}
 
 	if cur.WidthC == 0 {
@@ -568,7 +568,7 @@ func (d *Decoder) motionCompensate(r refPic, x, y, w, h int, mv [2]int16, refIdx
 
 		d.predictChroma(r, tmp[:], 0, cw, x, y, w, h, mv, comp)
 		applyWeight(dst, cyp*cur.StrideC+cxp, cur.StrideC, tmp[:], cw, ch,
-			wt.chromaWeight[comp], wt.chromaOffset[comp], d.chromaDenom, 255)
+			wt.chromaWeight[comp], wt.chromaOffset[comp], d.chromaDenom, d.maxC)
 	}
 }
 
@@ -662,7 +662,7 @@ func (d *Decoder) reconInter(addr int32, mb *mbInfo, res *mbResidual, px, py int
 			x := px + int(blk8x8X[blk8])
 			y := py + int(blk8x8Y[blk8])
 
-			addResidual8x8(p.Y, y*p.StrideY+x, p.StrideY, &b, 255)
+			addResidual8x8(p.Y, y*p.StrideY+x, p.StrideY, &b, d.maxY)
 
 			continue
 		}
@@ -678,7 +678,7 @@ func (d *Decoder) reconInter(addr int32, mb *mbInfo, res *mbResidual, px, py int
 			x := px + int(blk4x4X[blk])
 			y := py + int(blk4x4Y[blk])
 
-			addResidual4x4(p.Y, y*p.StrideY+x, p.StrideY, &b, 255)
+			addResidual4x4(p.Y, y*p.StrideY+x, p.StrideY, &b, d.maxY)
 		}
 	}
 }
@@ -702,7 +702,7 @@ func (d *Decoder) reconChromaResidual(addr int32, mb *mbInfo, res *mbResidual, p
 			offset = pps.SecondChromaQpIndexOffset
 		}
 
-		qpC := chromaQP(qpY, offset)
+		qpC := chromaQP(qpY, offset, d.bdOffsetC) + d.bdOffsetC
 		scale := &d.scale.l4[4+comp][qpC%6]
 
 		d.chromaDCTransform(res.chromaDC[comp][:d.chromaBlocks], 4+comp, qpC)
@@ -720,7 +720,7 @@ func (d *Decoder) reconChromaResidual(addr int32, mb *mbInfo, res *mbResidual, p
 
 			idct4x4(&b)
 
-			addResidual4x4(plane, (cy+blk/2*4)*p.StrideC+cx+blk%2*4, p.StrideC, &b, 255)
+			addResidual4x4(plane, (cy+blk/2*4)*p.StrideC+cx+blk%2*4, p.StrideC, &b, d.maxC)
 		}
 	}
 }
