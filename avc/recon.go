@@ -235,8 +235,7 @@ func (d *Decoder) reconI4x4(n *neighbors, lay mbLayout, mb *mbInfo, res *mbResid
 		b := res.luma[blk]
 
 		dequant4x4(&b, scale, qpY)
-		idct4x4(&b)
-		addResidual4x4(p.Y, off, p.StrideY, &b, d.maxY)
+		idctAdd4x4(p.Y, off, p.StrideY, &b, d.maxY)
 	}
 }
 
@@ -306,12 +305,10 @@ func (d *Decoder) reconI16x16(n *neighbors, lay mbLayout, mb *mbInfo, res *mbRes
 
 		b[0] = dc[int(blk4x4Y[blk])/4*4+int(blk4x4X[blk])/4]
 
-		idct4x4(&b)
-
 		x := px + int(blk4x4X[blk])
 		y := py + int(blk4x4Y[blk])
 
-		addResidual4x4(p.Y, y*p.StrideY+x, p.StrideY, &b, d.maxY)
+		idctAdd4x4(p.Y, y*p.StrideY+x, p.StrideY, &b, d.maxY)
 	}
 }
 
@@ -392,12 +389,10 @@ func (d *Decoder) reconChroma(n *neighbors, lay mbLayout, mb *mbInfo, res *mbRes
 
 			b[0] = dc[blk]
 
-			idct4x4(&b)
-
 			x := cx + blk%2*4
 			y := cy + blk/2*4
 
-			addResidual4x4(plane, y*p.StrideC+x, p.StrideC, &b, d.maxC)
+			idctAdd4x4(plane, y*p.StrideC+x, p.StrideC, &b, d.maxC)
 		}
 	}
 }
@@ -420,18 +415,6 @@ func dequant4x4AC(block *[16]int32, scale *[16]int32, qp int32) {
 
 	for i := 1; i < 16; i++ {
 		block[i] = (block[i]*scale[i] + round) >> sh
-	}
-}
-
-func addResidual4x4[P pixel](dst []P, off, stride int, b *[16]int32, maxVal int32) {
-	for y := range 4 {
-		o := off + y*stride
-		row := dst[o : o+4]
-		res := b[y*4 : y*4+4]
-
-		for x := range row {
-			row[x] = P(clip1(int32(row[x])+res[x], maxVal))
-		}
 	}
 }
 
@@ -682,12 +665,10 @@ func (d *Decoder) reconInter(addr int32, mb *mbInfo, res *mbResidual, px, py int
 			b := res.luma[blk]
 
 			dequant4x4(&b, scale, qpY)
-			idct4x4(&b)
-
 			x := px + int(blk4x4X[blk])
 			y := py + int(blk4x4Y[blk])
 
-			addResidual4x4(p.Y, y*p.StrideY+x, p.StrideY, &b, d.maxY)
+			idctAdd4x4(p.Y, y*p.StrideY+x, p.StrideY, &b, d.maxY)
 		}
 	}
 }
@@ -727,9 +708,7 @@ func (d *Decoder) reconChromaResidual(addr int32, mb *mbInfo, res *mbResidual, p
 
 			b[0] = dc[blk]
 
-			idct4x4(&b)
-
-			addResidual4x4(plane, (cy+blk/2*4)*p.StrideC+cx+blk%2*4, p.StrideC, &b, d.maxC)
+			idctAdd4x4(plane, (cy+blk/2*4)*p.StrideC+cx+blk%2*4, p.StrideC, &b, d.maxC)
 		}
 	}
 }

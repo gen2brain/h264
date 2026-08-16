@@ -147,7 +147,9 @@ func dequantChromaDC(dc []int32, scaleDC, qp, shift int32) {
 	}
 }
 
-func idct4x4(b *[16]int32) {
+// idctAdd4x4 is 8.5.12.2 with the sample construction of 8.5.13 folded into
+// its second pass, so the block is not written out and read back between them.
+func idctAdd4x4[P pixel](dst []P, off, stride int, b *[16]int32, maxVal int32) {
 	b[0] += 32
 
 	for i := 0; i < 16; i += 4 {
@@ -168,10 +170,15 @@ func idct4x4(b *[16]int32) {
 		z2 := b[4+j]>>1 - b[12+j]
 		z3 := b[4+j] + b[12+j]>>1
 
-		b[j] = (z0 + z3) >> 6
-		b[4+j] = (z1 + z2) >> 6
-		b[8+j] = (z1 - z2) >> 6
-		b[12+j] = (z0 - z3) >> 6
+		o := off + j
+
+		dst[o] = P(clip1(int32(dst[o])+(z0+z3)>>6, maxVal))
+		o += stride
+		dst[o] = P(clip1(int32(dst[o])+(z1+z2)>>6, maxVal))
+		o += stride
+		dst[o] = P(clip1(int32(dst[o])+(z1-z2)>>6, maxVal))
+		o += stride
+		dst[o] = P(clip1(int32(dst[o])+(z0-z3)>>6, maxVal))
 	}
 }
 
