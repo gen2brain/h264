@@ -144,6 +144,26 @@ func benchStream(b *testing.B, name string) {
 		b.Skip(err)
 	}
 
+	benchData(b, data)
+}
+
+func BenchmarkStream(b *testing.B) {
+	path := os.Getenv("BENCH_STREAM")
+	if path == "" {
+		b.Skip("set BENCH_STREAM")
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	benchData(b, data)
+}
+
+func benchData(b *testing.B, data []byte) {
+	b.Helper()
+
 	nals := SplitAnnexB(data)
 
 	var pixels int64

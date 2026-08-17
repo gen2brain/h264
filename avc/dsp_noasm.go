@@ -3,3 +3,7 @@
 package avc
 
 func dspInit() {}
+
+func coeffLevel(c *cabac, dst *int32, scan *uint8, sig *[64]uint8, numCoeff, absBase, gt1 int) bool {
+	return false
+}

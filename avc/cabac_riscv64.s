@@ -11,6 +11,9 @@
 
 #define tNEXT 512
 #define tNORM 768
+#define tLEVEL1 1280
+#define tGT1 1288
+#define tLEVELNEXT 1304
 
 // DECISION is 9.3.3.2.1 for the context in X5, leaving the bin in X28. X14 is
 // codIRange, X15 is codIOffset, X16 the reservoir and X17 the bits left in it.
@@ -187,3 +190,230 @@ take:
 	ADD X6, X17
 	ADD X6, X24
 	JMP back
+
+TEXT ·coeffLevelRISCV64(SB), NOSPLIT, $0-56
+	MOV c+0(FP), X10
+	MOV dst+8(FP), X11
+	MOV scan+16(FP), X12
+	MOV sig+24(FP), X13
+	MOV numCoeff+32(FP), X23
+	ADD $-1, X23
+	MOV absBase+40(FP), X24
+	MOV gt1+48(FP), X25
+
+	MOV $·cabacTab(SB), X18
+	ADD $tNEXT, X18, X19
+	ADD $tNORM, X18, X21
+
+	MOVWU cRANGE(X10), X14
+	MOVWU cOFFSET(X10), X15
+	MOV cPOS(X10), X20
+	MOV $0, X16
+	MOV $0, X17
+	MOV $0, X22
+
+coeffloop:
+	BLT X23, X0, coeffdone
+	ADD X13, X23, X5
+	MOVBU (X5), X5
+	BEQZ X5, coeffnext
+	MOV $16, X5
+	BLTU X17, X5, coefffirstrefill
+
+coefffirst:
+	MOV $0, X26
+	ADD $tLEVEL1, X18, X5
+	ADD X5, X22, X5
+	MOVBU (X5), X5
+	ADD X24, X5, X5
+	DECISION(coefffirstlps, coefffirstren)
+	BEQZ X28, coeffzero
+
+	MOV $1, X26
+	SLLI $3, X25, X5
+	ADD X22, X5, X5
+	ADD $tGT1, X18, X6
+	ADD X6, X5, X5
+	MOVBU (X5), X5
+	ADD X24, X5, X5
+
+coeffgreater:
+	MOV $14, X6
+	BGE X26, X6, coeffeg
+	MOV $16, X6
+	BLTU X17, X6, coeffgreaterrefill
+
+coeffgreaterbin:
+	SLLI $3, X25, X5
+	ADD X22, X5, X5
+	ADD $tGT1, X18, X6
+	ADD X6, X5, X5
+	MOVBU (X5), X5
+	ADD X24, X5, X5
+	DECISION(coeffgreaterlps, coeffgreaterren)
+	BEQZ X28, coeffpositive
+	ADD $1, X26
+	JMP coeffgreater
+
+coeffeg:
+	MOV $0, X30
+
+coeffegunary:
+	MOV $3, X8
+	JMP coeffbypass
+
+coeffegunaryafter:
+	BEQZ X28, coeffegsuffix
+	MOV $1, X5
+	SLL X30, X5, X5
+	ADD X5, X26
+	ADD $1, X30
+	MOV $30, X5
+	BGT X30, X5, coeffegoverflow
+	JMP coeffegunary
+
+coeffegsuffix:
+	BEQZ X30, coeffpositive
+	ADD $-1, X30
+	MOV $4, X8
+	JMP coeffbypass
+
+coeffegsuffixafter:
+	SLL X30, X28, X28
+	ADD X28, X26
+	JMP coeffegsuffix
+
+coeffegoverflow:
+	MOV $1, X5
+	MOVB X5, cERR(X10)
+
+coeffpositive:
+	ADD $tLEVELNEXT+8, X18, X5
+	ADD X5, X22, X5
+	MOVBU (X5), X22
+	JMP coeffsign
+
+coeffzero:
+	ADD $tLEVELNEXT, X18, X5
+	ADD X5, X22, X5
+	MOVBU (X5), X22
+
+coeffsign:
+	MOV $5, X8
+	JMP coeffbypass
+
+coeffsignafter:
+	ADD $1, X26
+	BEQZ X28, coeffstore
+	NEG X26, X26
+
+coeffstore:
+	ADD X12, X23, X5
+	MOVBU (X5), X5
+	SLLI $2, X5, X5
+	ADD X11, X5, X5
+	MOVW X26, (X5)
+
+coeffnext:
+	ADD $-1, X23
+	JMP coeffloop
+
+coeffdone:
+	MOVW X14, cRANGE(X10)
+	MOVW X15, cOFFSET(X10)
+	SUB X17, X20, X5
+	MOV X5, cPOS(X10)
+	MOV cDLEN(X10), X6
+	SLLI $3, X6, X6
+	BGE X6, X5, coeffreturn
+	MOV $1, X7
+	MOVB X7, cERR(X10)
+
+coeffreturn:
+	RET
+
+coefffirstrefill:
+	MOV $1, X8
+	JMP coeffrefill
+
+coeffgreaterrefill:
+	MOV $2, X8
+	JMP coeffrefill
+
+coeffbypass:
+	BNEZ X17, coeffbypassready
+	JMP coeffrefill
+
+coeffbypassready:
+	SRLI $63, X16, X28
+	SLLI $1, X16, X16
+	ADD $-1, X17
+	SLLI $1, X15, X15
+	OR X28, X15, X15
+	BLTU X15, X14, coeffbypasszero
+	SUB X14, X15, X15
+	MOV $1, X28
+	JMP coeffbypassreturn
+
+coeffbypasszero:
+	MOV $0, X28
+
+coeffbypassreturn:
+	MOV $3, X5
+	BEQ X8, X5, coeffegunaryafter
+	MOV $4, X5
+	BEQ X8, X5, coeffegsuffixafter
+	JMP coeffsignafter
+
+coeffrefill:
+	SRLI $3, X20, X5
+	MOV cDLEN(X10), X6
+	SUB X5, X6, X7
+	MOV $8, X28
+	BLT X7, X28, coefftail
+
+	MOV cDATA(X10), X29
+	ADD X5, X29, X29
+	MOV (X29), X29
+	REV8 X29, X29
+	JMP coeffhave
+
+coefftail:
+	MOV cDATA(X10), X7
+	ADD X5, X7, X7
+	MOV cDATA(X10), X29
+	ADD X29, X6, X6
+	MOV $0, X29
+	MOV $8, X28
+
+coefftailbyte:
+	SLLI $8, X29, X29
+	BGE X7, X6, coefftailpad
+	MOVBU (X7), X5
+	OR X5, X29, X29
+	ADD $1, X7
+
+coefftailpad:
+	ADD $-1, X28
+	BNEZ X28, coefftailbyte
+
+coeffhave:
+	ANDI $7, X20, X5
+	SLL X5, X29, X29
+	MOV $64, X6
+	SUB X5, X6, X6
+	MOV $64, X7
+	SUB X17, X7, X7
+	BGE X7, X6, coefftake
+	MOV X7, X6
+
+coefftake:
+	SRL X17, X29, X29
+	OR X29, X16, X16
+	ADD X6, X17
+	ADD X6, X20
+	MOV $1, X5
+	BEQ X8, X5, coefffirst
+	MOV $2, X5
+	BEQ X8, X5, coeffgreaterbin
+	JMP coeffbypassready

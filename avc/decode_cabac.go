@@ -1082,6 +1082,10 @@ func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCo
 		gt1 = 1
 	}
 
+	if len(ca.data)-ca.pos/8 >= 8 && coeffLevel(ca, &dst[0], &scan[0], sig, numCoeff, absBase, gt1) {
+		return
+	}
+
 	node := 0
 
 	for i := numCoeff - 1; i >= 0; i-- {

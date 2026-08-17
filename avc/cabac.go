@@ -8,6 +8,9 @@ type cabacTables struct {
 	lpsRange  [128][4]uint8
 	stateNext [256]uint8
 	normShift [512]uint8
+	level1    [8]uint8
+	levelGt1  [2][8]uint8
+	levelNext [2][8]uint8
 }
 
 var cabacTab cabacTables
@@ -31,6 +34,10 @@ func init() {
 		cabacTab.stateNext[s<<1|1] = transIdxLPS[pStateIdx]<<1 | lps
 		cabacTab.lpsRange[s] = rangeTabLPS[pStateIdx]
 	}
+
+	cabacTab.level1 = coeffAbsLevel1Ctx
+	cabacTab.levelGt1 = coeffAbsLevelGt1Ctx
+	cabacTab.levelNext = levelTransition
 }
 
 type cabac struct {

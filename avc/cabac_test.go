@@ -463,6 +463,197 @@ func checkSignificance(t *testing.T, b sigBlock, qp int32, data []byte) {
 	}
 }
 
+func encodeBypassEGk(e *cabacEncoder, v int32) {
+	k := 0
+	for v >= 1<<k {
+		e.bypass(1)
+		v -= 1 << k
+		k++
+	}
+
+	e.bypass(0)
+
+	for k > 0 {
+		k--
+		e.bypass(uint32(v >> k & 1))
+	}
+}
+
+func encodeLevels(e *cabacEncoder, cat, gt1 int, sig *[64]uint8, numCoeff int, levels *[64]int32) {
+	absBase := int(coeffAbsLevelOffset[cat])
+	node := 0
+
+	for i := numCoeff - 1; i >= 0; i-- {
+		if sig[i] == 0 {
+			continue
+		}
+
+		m := levels[i]
+		if m < 0 {
+			m = -m
+		}
+		m--
+
+		first := uint32(0)
+		if m != 0 {
+			first = 1
+		}
+		e.decision(absBase+int(coeffAbsLevel1Ctx[node]), first)
+
+		if first != 0 {
+			ctx := absBase + int(coeffAbsLevelGt1Ctx[gt1][node])
+			v := int32(1)
+			for v < 14 && v < m {
+				e.decision(ctx, 1)
+				v++
+			}
+			if v < 14 {
+				e.decision(ctx, 0)
+			} else {
+				encodeBypassEGk(e, m-v)
+			}
+		}
+
+		node = int(levelTransition[first][node])
+
+		if levels[i] < 0 {
+			e.bypass(1)
+		} else {
+			e.bypass(0)
+		}
+	}
+}
+
+func decodeLevels(c *cabac, dst *[64]int32, scan *[64]uint8, sig *[64]uint8, numCoeff, absBase, gt1 int) {
+	node := 0
+
+	for i := numCoeff - 1; i >= 0; i-- {
+		if sig[i] == 0 {
+			continue
+		}
+
+		m := int32(0)
+		if c.decision(absBase+int(coeffAbsLevel1Ctx[node])) != 0 {
+			m = 1
+			ctx := absBase + int(coeffAbsLevelGt1Ctx[gt1][node])
+
+			for m < 14 && c.decision(ctx) != 0 {
+				m++
+			}
+
+			if m == 14 {
+				m += bypassEGk(c, 0)
+			}
+
+			node = int(levelTransition[1][node])
+		} else {
+			node = int(levelTransition[0][node])
+		}
+
+		v := m + 1
+		if c.bypass() != 0 {
+			v = -v
+		}
+
+		dst[scan[i]] = v
+	}
+}
+
+func TestCoeffLevelASM(t *testing.T) {
+	r := rand.New(rand.NewPCG(31, 37))
+	var scan [64]uint8
+	for i := range scan {
+		scan[i] = uint8(i)
+	}
+
+	for _, cat := range []int{0, 1, 2, 3, 4, 5} {
+		maxCoeff := 16
+		if cat == 3 {
+			maxCoeff = 8
+		}
+		if cat == 5 {
+			maxCoeff = 64
+		}
+
+		for _, qp := range []int32{0, 26, 51} {
+			for range 32 {
+				var (
+					sig    [64]uint8
+					levels [64]int32
+				)
+				numCoeff := 1 + r.IntN(maxCoeff)
+
+				for i := range numCoeff {
+					if i == numCoeff-1 || r.IntN(3) == 0 {
+						sig[i] = 1
+						v := int32(1 + r.IntN(2048))
+						if r.IntN(2) != 0 {
+							v = -v
+						}
+						levels[i] = v
+					}
+				}
+
+				var e cabacEncoder
+				e.initContexts(0, qp)
+				e.init()
+				ops := make([]binOp, 1+r.IntN(32))
+				for i := range ops {
+					ops[i] = binOp{kind: opDecision, ctxIdx: r.IntN(1024), val: uint32(r.IntN(2))}
+					if r.IntN(4) == 0 {
+						ops[i] = binOp{kind: opBypass, val: uint32(r.IntN(2))}
+					}
+					if ops[i].kind == opDecision {
+						e.decision(ops[i].ctxIdx, ops[i].val)
+					} else {
+						e.bypass(ops[i].val)
+					}
+				}
+				gt1 := 0
+				if cat == 3 {
+					gt1 = 1
+				}
+				encodeLevels(&e, cat, gt1, &sig, numCoeff, &levels)
+				e.terminate(1)
+
+				for _, n := range []int{len(e.buf), len(e.buf) / 2} {
+					if n < 8 || n > len(e.buf) {
+						continue
+					}
+
+					var start cabac
+					start.initContexts(0, qp)
+					start.init(e.buf[:n])
+					for _, op := range ops {
+						if op.kind == opDecision {
+							start.decision(op.ctxIdx)
+						} else {
+							start.bypass()
+						}
+					}
+					want, got := start, start
+					var wantDst, gotDst [64]int32
+					absBase := int(coeffAbsLevelOffset[cat])
+					decodeLevels(&want, &wantDst, &scan, &sig, numCoeff, absBase, gt1)
+					if want.err {
+						continue
+					}
+					if !coeffLevel(&got, &gotDst[0], &scan[0], &sig, numCoeff, absBase, gt1) {
+						t.Skip("built without assembly")
+					}
+
+					if gotDst != wantDst || got.codIRange != want.codIRange || got.codIOffset != want.codIOffset ||
+						got.pos != want.pos || got.err != want.err || got.state != want.state {
+						t.Fatalf("cat %d qp %d over %d bytes: dst %v want %v range %d/%d offset %d/%d pos %d/%d err %v/%v state %v sig %v levels %v",
+							cat, qp, n, gotDst, wantDst, got.codIRange, want.codIRange, got.codIOffset,
+							want.codIOffset, got.pos, want.pos, got.err, want.err, got.state != want.state, sig, levels)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestInitStateClipsQP(t *testing.T) {
 	var lo, hi, at0, at51 cabac
 
