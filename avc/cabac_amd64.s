@@ -427,3 +427,344 @@ coefftake:
 	CMPQ AX, $2
 	JE   coeffgreaterbin
 	JMP  coeffbypassready
+
+TEXT ·residualBlockAsmAMD64(SB), NOSPLIT, $96-80
+	MOVQ c+0(FP), DI
+	MOVQ dst+8(FP), SI
+	MOVQ scan+16(FP), R11
+	MOVQ maxCoeff+56(FP), R13
+	DECQ R13
+	LEAQ ·cabacTab(SB), R10
+
+	MOVL cRANGE(DI), BX
+	MOVL cOFFSET(DI), DX
+	MOVQ cPOS(DI), AX
+	MOVQ AX, 0(SP)
+	MOVQ absBase+64(FP), AX
+	MOVQ AX, 16(SP)
+	MOVQ gt1+72(FP), AX
+	MOVQ AX, 24(SP)
+
+	XORQ R8, R8
+	XORQ R9, R9
+	XORQ R12, R12
+	MOVQ R12, 8(SP)
+
+residualsigloop:
+	CMPQ R9, $16
+	JLT  residualsigrefill
+
+residualsigback:
+	CMPQ R12, R13
+	JGE  residualsigfull
+
+	MOVQ    sigTab+40(FP), AX
+	MOVBLZX (AX)(R12*1), AX
+	ADDQ    sigBase+24(FP), AX
+	DECISION()
+	TESTL R14, R14
+	JZ    residualsignext
+
+	MOVQ R12, CX
+	MOVQ $1, R15
+	SHLQ CL, R15
+	ORQ  R15, 8(SP)
+	MOVQ    lastTab+48(FP), AX
+	MOVBLZX (AX)(R12*1), AX
+	ADDQ    lastBase+32(FP), AX
+	DECISION()
+	TESTL R14, R14
+	JNZ   residualsighit
+
+residualsignext:
+	INCQ R12
+	JMP  residualsigloop
+
+residualsighit:
+	INCQ R12
+	MOVQ R12, R13
+	JMP  residualsigdone
+
+residualsigfull:
+	MOVQ maxCoeff+56(FP), R13
+
+residualsigdone:
+	MOVQ R13, CX
+	DECQ CX
+	MOVQ $1, R15
+	SHLQ CL, R15
+	ORQ  R15, 8(SP)
+	DECQ R13
+	XORQ AX, AX
+	MOVQ AX, 32(SP)
+	JMP  residualcoeffloop
+
+residualsigrefill:
+	MOVQ 0(SP), CX
+	SHRQ $3, CX
+	MOVQ cDLEN(DI), R14
+	MOVQ R14, R15
+	SUBQ CX, R15
+	CMPQ R15, $8
+	JLT  residualsigtail
+
+	MOVQ   cDATA(DI), R15
+	MOVQ   (R15)(CX*1), R15
+	BSWAPQ R15
+	JMP    residualsighave
+
+residualsigtail:
+	MOVQ DX, 88(SP)
+	MOVQ cDATA(DI), DX
+	XORQ R15, R15
+	MOVQ $8, AX
+
+residualsigtailbyte:
+	SHLQ $8, R15
+	CMPQ CX, R14
+	JGE  residualsigtailpad
+	ORB  (DX)(CX*1), R15
+
+residualsigtailpad:
+	INCQ CX
+	DECQ AX
+	JNZ  residualsigtailbyte
+	MOVQ 88(SP), DX
+
+residualsighave:
+	MOVQ 0(SP), CX
+	ANDQ $7, CX
+	SHLQ CX, R15
+	MOVQ $64, AX
+	SUBQ CX, AX
+
+	MOVQ $64, CX
+	SUBQ R9, CX
+	CMPQ AX, CX
+	JLE  residualsigtake
+
+	MOVQ CX, AX
+
+residualsigtake:
+	MOVQ R9, CX
+	SHRQ CX, R15
+	ORQ  R15, R8
+	ADDQ AX, R9
+	ADDQ AX, 0(SP)
+	JMP  residualsigback
+
+residualcoeffloop:
+	CMPQ R13, $0
+	JL   residualcoeffdone
+	MOVQ 8(SP), AX
+	BTQ  R13, AX
+	JNC  residualcoeffnext
+	CMPQ R9, $16
+	JGE  residualcoefffirst
+	MOVQ $1, 56(SP)
+	JMP  residualcoeffrefill
+
+residualcoefffirst:
+	MOVQ $0, 40(SP)
+	MOVQ 32(SP), AX
+	MOVBLZX tLEVEL1(R10)(AX*1), AX
+	ADDQ 16(SP), AX
+	DECISION()
+	TESTL R14, R14
+	JZ    residualcoeffzero
+
+	MOVQ $1, 40(SP)
+	MOVQ 24(SP), AX
+	SHLQ $3, AX
+	ADDQ 32(SP), AX
+	MOVBLZX tGT1(R10)(AX*1), AX
+	ADDQ 16(SP), AX
+	MOVQ AX, 48(SP)
+
+residualcoeffgreater:
+	CMPQ 40(SP), $14
+	JGE  residualcoeffeg
+	CMPQ R9, $16
+	JGE  residualcoeffgreaterbin
+	MOVQ $2, 56(SP)
+	JMP  residualcoeffrefill
+
+residualcoeffgreaterbin:
+	MOVQ 48(SP), AX
+	DECISION()
+	TESTL R14, R14
+	JZ    residualcoeffpositive
+	INCQ 40(SP)
+	JMP  residualcoeffgreater
+
+residualcoeffeg:
+	MOVQ $0, 64(SP)
+
+residualcoeffegunary:
+	MOVQ $1, 80(SP)
+	JMP  residualcoeffbypass
+
+residualcoeffegunaryafter:
+	TESTQ AX, AX
+	JZ    residualcoeffegsuffix
+	MOVQ 64(SP), CX
+	MOVQ $1, R14
+	SHLQ CL, R14
+	ADDQ R14, 40(SP)
+	INCQ 64(SP)
+	CMPQ 64(SP), $30
+	JG   residualcoeffegoverflow
+	JMP  residualcoeffegunary
+
+residualcoeffegsuffix:
+	MOVQ 64(SP), CX
+	TESTQ CX, CX
+	JZ    residualcoeffpositive
+	DECQ CX
+	MOVQ CX, 64(SP)
+	MOVQ $2, 80(SP)
+	JMP  residualcoeffbypass
+
+residualcoeffegsuffixafter:
+	MOVQ 64(SP), CX
+	SHLQ CL, AX
+	ADDQ AX, 40(SP)
+	JMP  residualcoeffegsuffix
+
+residualcoeffegoverflow:
+	MOVB $1, cERR(DI)
+
+residualcoeffpositive:
+	MOVQ 32(SP), AX
+	MOVBLZX tLEVELNEXT+8(R10)(AX*1), AX
+	MOVQ AX, 32(SP)
+	JMP  residualcoeffsign
+
+residualcoeffzero:
+	MOVQ 32(SP), AX
+	MOVBLZX tLEVELNEXT(R10)(AX*1), AX
+	MOVQ AX, 32(SP)
+
+residualcoeffsign:
+	MOVQ $3, 80(SP)
+	JMP  residualcoeffbypass
+
+residualcoeffsignafter:
+	MOVQ AX, CX
+	MOVQ 40(SP), AX
+	INCQ AX
+	TESTQ CX, CX
+	JZ    residualcoeffstore
+	NEGQ AX
+
+residualcoeffstore:
+	MOVBLZX (R11)(R13*1), R14
+	MOVL AX, (SI)(R14*4)
+
+residualcoeffnext:
+	DECQ R13
+	JMP  residualcoeffloop
+
+residualcoeffdone:
+	MOVL BX, cRANGE(DI)
+	MOVL DX, cOFFSET(DI)
+	MOVQ 0(SP), AX
+	SUBQ R9, AX
+	MOVQ AX, cPOS(DI)
+	MOVQ cDLEN(DI), CX
+	SHLQ $3, CX
+	CMPQ AX, CX
+	JLE  residualcoeffreturn
+	MOVB $1, cERR(DI)
+
+residualcoeffreturn:
+	RET
+
+residualcoeffbypass:
+	CMPQ R9, $0
+	JNE  residualcoeffbypassready
+	MOVQ $3, 56(SP)
+	JMP  residualcoeffrefill
+
+residualcoeffbypassready:
+	MOVQ R8, AX
+	SHRQ $63, AX
+	SHLQ $1, R8
+	DECQ R9
+	SHLL $1, DX
+	ORL  AX, DX
+	CMPL DX, BX
+	JB   residualcoeffbypasszero
+	SUBL BX, DX
+	MOVQ $1, AX
+	JMP  residualcoeffbypassreturn
+
+residualcoeffbypasszero:
+	XORQ AX, AX
+
+residualcoeffbypassreturn:
+	MOVQ 80(SP), CX
+	CMPQ CX, $1
+	JE   residualcoeffegunaryafter
+	CMPQ CX, $2
+	JE   residualcoeffegsuffixafter
+	JMP  residualcoeffsignafter
+
+residualcoeffrefill:
+	MOVQ 0(SP), CX
+	SHRQ $3, CX
+	MOVQ cDLEN(DI), R14
+	MOVQ R14, R15
+	SUBQ CX, R15
+	CMPQ R15, $8
+	JLT  residualcoefftail
+
+	MOVQ   cDATA(DI), R15
+	MOVQ   (R15)(CX*1), R15
+	BSWAPQ R15
+	JMP    residualcoeffhave
+
+residualcoefftail:
+	MOVQ DX, 88(SP)
+	MOVQ cDATA(DI), DX
+	XORQ R15, R15
+	MOVQ $8, AX
+
+residualcoefftailbyte:
+	SHLQ $8, R15
+	CMPQ CX, R14
+	JGE  residualcoefftailpad
+	ORB  (DX)(CX*1), R15
+
+residualcoefftailpad:
+	INCQ CX
+	DECQ AX
+	JNZ  residualcoefftailbyte
+	MOVQ 88(SP), DX
+
+residualcoeffhave:
+	MOVQ 0(SP), CX
+	ANDQ $7, CX
+	SHLQ CX, R15
+	MOVQ $64, AX
+	SUBQ CX, AX
+
+	MOVQ $64, CX
+	SUBQ R9, CX
+	CMPQ AX, CX
+	JLE  residualcoefftake
+
+	MOVQ CX, AX
+
+residualcoefftake:
+	MOVQ R9, CX
+	SHRQ CX, R15
+	ORQ  R15, R8
+	ADDQ AX, R9
+	ADDQ AX, 0(SP)
+	MOVQ 56(SP), AX
+	CMPQ AX, $1
+	JE   residualcoefffirst
+	CMPQ AX, $2
+	JE   residualcoeffgreaterbin
+	JMP  residualcoeffbypassready

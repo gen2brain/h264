@@ -56,6 +56,20 @@ func significanceAMD64(c *cabac, sig *[64]uint8, sigBase, lastBase int,
 func coeffLevelAMD64(c *cabac, dst *int32, scan *uint8, sig *[64]uint8,
 	numCoeff, absBase, gt1 int)
 
+//go:noescape
+func residualBlockAsmAMD64(c *cabac, dst *int32, scan *uint8, sigBase, lastBase int,
+	sigTab, lastTab *[63]uint8, maxCoeff, absBase, gt1 int)
+
+func residualBlock(c *cabac, dst *int32, scan *uint8, sigBase, lastBase int,
+	sigTab, lastTab *[63]uint8, maxCoeff, absBase, gt1 int) bool {
+	if len(c.data)-c.pos/8 < 8 {
+		return false
+	}
+
+	residualBlockAsmAMD64(c, dst, scan, sigBase, lastBase, sigTab, lastTab, maxCoeff, absBase, gt1)
+	return true
+}
+
 func coeffLevel(c *cabac, dst *int32, scan *uint8, sig *[64]uint8, numCoeff, absBase, gt1 int) bool {
 	coeffLevelAMD64(c, dst, scan, sig, numCoeff, absBase, gt1)
 

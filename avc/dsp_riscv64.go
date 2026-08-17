@@ -2,6 +2,16 @@
 
 package avc
 
+func residualBlock(c *cabac, dst *int32, scan *uint8, sigBase, lastBase int,
+	sigTab, lastTab *[63]uint8, maxCoeff, absBase, gt1 int) bool {
+	if len(c.data)-c.pos/8 < 8 {
+		return false
+	}
+
+	residualBlockAsmRISCV64(c, dst, scan, sigBase, lastBase, sigTab, lastTab, maxCoeff, absBase, gt1)
+	return true
+}
+
 //go:noescape
 func deblockLumaRowRVV(pix *uint8, stride int, tc0 uint64, alpha, beta int32)
 
@@ -51,6 +61,10 @@ func significanceRISCV64(c *cabac, sig *[64]uint8, sigBase, lastBase int,
 //go:noescape
 func coeffLevelRISCV64(c *cabac, dst *int32, scan *uint8, sig *[64]uint8,
 	numCoeff, absBase, gt1 int)
+
+//go:noescape
+func residualBlockAsmRISCV64(c *cabac, dst *int32, scan *uint8, sigBase, lastBase int,
+	sigTab, lastTab *[63]uint8, maxCoeff, absBase, gt1 int)
 
 func coeffLevel(c *cabac, dst *int32, scan *uint8, sig *[64]uint8, numCoeff, absBase, gt1 int) bool {
 	coeffLevelRISCV64(c, dst, scan, sig, numCoeff, absBase, gt1)

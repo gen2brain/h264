@@ -501,6 +501,77 @@ func TestSeedCorpus(t *testing.T) {
 	}
 }
 
+func TestNeighborCache(t *testing.T) {
+	var cached, mbaff int
+
+	for _, path := range seedStreams(t) {
+		name := filepath.Base(path)
+
+		if strings.HasPrefix(name, "refuse_") {
+			continue
+		}
+
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var d Decoder
+			seen := 0
+
+			d.cache.check = func(d *Decoder, addr int32) {
+				seen++
+				cached++
+				if d.mbaff {
+					mbaff++
+				}
+
+				if d.cache.n.addr != addr || d.cache.n.field != d.mbs[addr].field {
+					t.Fatalf("macroblock %d cache built before final state", addr)
+				}
+
+				for y := -1; y <= 3; y++ {
+					for x := -1; x <= 5; x++ {
+						wantAddr, wantBlk := d.lumaBlockNeighbor(&d.cache.n, x*4, y*4)
+						if wantAddr == curMb {
+							wantAddr = addr
+						}
+
+						got := d.cache.loc[cacheIndex(x, y)]
+						if got.addr != wantAddr || got.blk != wantBlk {
+							t.Fatalf("macroblock %d scan8 (%d, %d): got (%d, %d), want (%d, %d)",
+								addr, x, y, got.addr, got.blk, wantAddr, wantBlk)
+						}
+					}
+				}
+			}
+
+			for _, nal := range SplitAnnexB(data) {
+				if _, err := d.DecodeNAL(nal); err != nil {
+					t.Fatalf("decode: %v", err)
+				}
+			}
+
+			d.Flush()
+
+			if seen == 0 {
+				t.Fatal("no macroblocks cached")
+			}
+		})
+	}
+
+	if cached == 0 {
+		t.Fatal("no macroblocks cached")
+	}
+
+	if mbaff == 0 {
+		t.Fatal("no MBAFF macroblocks cached")
+	}
+
+	t.Logf("cached=%d mbaff=%d", cached, mbaff)
+}
+
 // TestSeedAgainstFFmpeg is what earns the digests in testdata/streams.md5.
 // Setting SEED_UPDATE rewrites them from the streams that match.
 func TestSeedAgainstFFmpeg(t *testing.T) {

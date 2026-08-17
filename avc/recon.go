@@ -13,6 +13,10 @@ type mbLayout struct {
 }
 
 func (d *Decoder) startMB(addr int32) {
+	if d.cache.check != nil {
+		d.cacheNeighbors(addr)
+	}
+
 	d.lay = d.layout(addr)
 
 	d.mbCol, d.mbRow = d.mbPos[addr].col, d.mbPos[addr].row
@@ -55,6 +59,19 @@ func (d *Decoder) intraAvailable(n *neighbors, xN, yN, curBlk, maxW, maxH int) b
 		return false
 	case curMb:
 		return int(blk4x4Idx[yW*4/maxH][xW*4/maxW]) < curBlk
+	}
+
+	return !d.constrainedIntra || d.mbs[a].intra
+}
+
+func (d *Decoder) lumaIntraAvailable(n *neighbors, xN, yN, curBlk int) bool {
+	a, xW, yW := d.loc(n, xN, yN, 16, 16)
+
+	switch a {
+	case mbUnavailable:
+		return false
+	case curMb:
+		return int(blk4x4Idx[yW>>2][xW>>2]) < curBlk
 	}
 
 	return !d.constrainedIntra || d.mbs[a].intra
@@ -164,15 +181,15 @@ func (d *Decoder) chromaRun(n *neighbors, xN, yN, count, comp, w, h int, vertica
 func (d *Decoder) lumaRefs(n *neighbors, bx, by, blk, size int) refSamples {
 	var r refSamples
 
-	r.haveLeft = d.intraAvailable(n, bx-1, by, blk, 16, 16)
-	r.haveTop = d.intraAvailable(n, bx, by-1, blk, 16, 16)
-	r.haveCorner = d.intraAvailable(n, bx-1, by-1, blk, 16, 16)
+	r.haveLeft = d.lumaIntraAvailable(n, bx-1, by, blk)
+	r.haveTop = d.lumaIntraAvailable(n, bx, by-1, blk)
+	r.haveCorner = d.lumaIntraAvailable(n, bx-1, by-1, blk)
 
 	if r.haveTop {
 		d.lumaRun(n, bx, by-1, size, false, r.top[:])
 
 		for i := 0; i < size; i += 4 {
-			if d.intraAvailable(n, bx+size+i, by-1, blk, 16, 16) {
+			if d.lumaIntraAvailable(n, bx+size+i, by-1, blk) {
 				d.lumaRun(n, bx+size+i, by-1, 4, false, r.top[size+i:])
 
 				continue
@@ -452,11 +469,8 @@ func (d *Decoder) predictLuma(r *refPic, dst []uint8, off, stride, x, y, w, h in
 
 // chromaGeom fills in where a partition reads from in a chroma plane, which
 // both planes share and so is derived once per partition.
-func (d *Decoder) chromaGeom(p *mcPart, r *refPic, x, y, w, h int, mv [2]int16) {
+func (d *Decoder) chromaGeom(p *mcPart, r *refPic, cx, cy, w, h int, mv [2]int16) {
 	ref := r.pic
-
-	px := d.lay.x + x
-	py := d.lay.y + y
 
 	mvy := mv[1]
 	if d.chromaArrayType == 1 {
@@ -466,11 +480,11 @@ func (d *Decoder) chromaGeom(p *mcPart, r *refPic, x, y, w, h int, mv [2]int16) 
 	// 8.4.1.4 leaves the vector in luma units, so a vertically unsubsampled
 	// chroma plane reads it at quarter-sample precision, not eighth.
 	p.refStride, p.picW, p.picH = ref.StrideC, ref.WidthC, ref.HeightC
-	p.x = px>>d.subWShift + int(mv[0]>>3)
-	p.y = py>>d.subHShift + int(mvy>>d.mvShiftC)
+	p.x = cx + int(mv[0]>>3)
+	p.y = cy + int(mvy>>d.mvShiftC)
 	p.fx = int(mv[0] & 7)
 	p.fy = int(mvy&d.mvFracC) * d.mvStepC
-	p.w, p.h = w>>d.subWShift, h>>d.subHShift
+	p.w, p.h = w, h
 }
 
 func (d *Decoder) predictChroma(r *refPic, dst []uint8, off, stride int, p *mcPart, comp int) {
@@ -547,7 +561,7 @@ func (d *Decoder) motionCompensate(r *refPic, x, y, w, h int, mv [2]int16, refId
 
 	var g mcPart
 
-	d.chromaGeom(&g, r, x, y, w, h, mv)
+	d.chromaGeom(&g, r, cxp, cyp, cw, ch, mv)
 
 	for comp := range 2 {
 		dst := cur.Cb

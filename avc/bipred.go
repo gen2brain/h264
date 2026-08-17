@@ -147,19 +147,24 @@ func (d *Decoder) predictPart(addr int32, x, y, w, h int, m mvInfo) {
 
 	var g0, g1 mcPart
 
-	d.chromaGeom(&g0, r0, x, y, w, h, m.mv[0])
-	d.chromaGeom(&g1, r1, x, y, w, h, m.mv[1])
+	d.chromaGeom(&g0, r0, cxp, cyp, cw, ch, m.mv[0])
+	d.chromaGeom(&g1, r1, cxp, cyp, cw, ch, m.mv[1])
 
 	for comp := range 2 {
-		d.predictChroma(r0, b0[:], 0, cw, &g0, comp)
-		d.predictChroma(r1, b1[:], 0, cw, &g1, comp)
+		g0.src, g1.src = r0.pic.Cb, r1.pic.Cb
+		if comp == 1 {
+			g0.src, g1.src = r0.pic.Cr, r1.pic.Cr
+		}
 
-		d.biWeightsChroma(&wt, m.refIdx[0], m.refIdx[1], comp)
+		predChroma(&d.mc, b0[:], 0, cw, &g0)
+		predChroma(&d.mc, b1[:], 0, cw, &g1)
 
 		dst := cur.Cb
 		if comp == 1 {
 			dst = cur.Cr
 		}
+
+		d.biWeightsChroma(&wt, m.refIdx[0], m.refIdx[1], comp)
 
 		combine(dst[cyp*cur.StrideC+cxp:], cur.StrideC, b0, b1, cw, ch, &wt)
 	}

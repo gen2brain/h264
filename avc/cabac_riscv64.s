@@ -417,3 +417,269 @@ coefftake:
 	MOV $2, X5
 	BEQ X8, X5, coeffgreaterbin
 	JMP coeffbypassready
+
+TEXT ·residualBlockAsmRISCV64(SB), NOSPLIT, $0-80
+	MOV c+0(FP), X10
+	MOV dst+8(FP), X11
+	MOV scan+16(FP), X12
+	MOV sigTab+40(FP), X13
+	MOV lastTab+48(FP), X24
+	MOV sigBase+24(FP), X25
+	MOV lastBase+32(FP), X26
+
+	MOV $·cabacTab(SB), X18
+	ADD $tNEXT, X18, X19
+	ADD $tNORM, X18, X21
+
+	MOVWU cRANGE(X10), X14
+	MOVWU cOFFSET(X10), X15
+	MOV cPOS(X10), X20
+	MOV $0, X16
+	MOV $0, X17
+	MOV $0, X22
+	MOV $0, X9
+
+residualsigloop:
+	MOV $16, X5
+	BLTU X17, X5, residualsigrefill
+
+residualsigback:
+	MOV maxCoeff+56(FP), X23
+	ADD $-1, X23
+	BGE X22, X23, residualsigfull
+
+	ADD X13, X22, X5
+	MOVBU (X5), X5
+	ADD X25, X5
+	DECISION(residualsiglps, residualsigren)
+	BEQZ X28, residualsignext
+
+	MOV $1, X5
+	SLL X22, X5, X5
+	OR X5, X9, X9
+	ADD X24, X22, X5
+	MOVBU (X5), X5
+	ADD X26, X5
+	DECISION(residuallastlps, residuallastren)
+	BNEZ X28, residualsighit
+
+residualsignext:
+	ADD $1, X22
+	JMP residualsigloop
+
+residualsighit:
+	ADD $1, X22
+	JMP residualsigdone
+
+residualsigfull:
+	MOV maxCoeff+56(FP), X22
+
+residualsigdone:
+	ADD $-1, X22, X5
+	MOV $1, X6
+	SLL X5, X6, X6
+	OR X6, X9, X9
+	ADD $-1, X22, X23
+	MOV absBase+64(FP), X24
+	MOV gt1+72(FP), X25
+	MOV $0, X22
+
+residualcoeffloop:
+	BLT X23, X0, residualcoeffdone
+	MOV $1, X5
+	SLL X23, X5, X5
+	AND X9, X5, X5
+	BEQZ X5, residualcoeffnext
+	MOV $16, X5
+	BGE X17, X5, residualcoefffirst
+	MOV $1, X8
+	JMP residualrefill
+
+residualcoefffirst:
+	MOV $0, X26
+	ADD $tLEVEL1, X18, X5
+	ADD X5, X22, X5
+	MOVBU (X5), X5
+	ADD X24, X5
+	DECISION(residualfirstlps, residualfirstren)
+	BEQZ X28, residualcoeffzero
+
+	MOV $1, X26
+
+residualcoeffgreater:
+	MOV $14, X6
+	BGE X26, X6, residualcoeffeg
+	MOV $16, X6
+	BGE X17, X6, residualcoeffgreaterbin
+	MOV $2, X8
+	JMP residualrefill
+
+residualcoeffgreaterbin:
+	SLLI $3, X25, X5
+	ADD X22, X5, X5
+	ADD $tGT1, X18, X6
+	ADD X6, X5, X5
+	MOVBU (X5), X5
+	ADD X24, X5, X5
+	DECISION(residualgreaterlps, residualgreaterren)
+	BEQZ X28, residualcoeffpositive
+	ADD $1, X26
+	JMP residualcoeffgreater
+
+residualcoeffeg:
+	MOV $0, X30
+
+residualcoeffegunary:
+	MOV $3, X8
+	JMP residualcoeffbypass
+
+residualcoeffegunaryafter:
+	BEQZ X28, residualcoeffegsuffix
+	MOV $1, X5
+	SLL X30, X5, X5
+	ADD X5, X26
+	ADD $1, X30
+	MOV $30, X5
+	BGT X30, X5, residualcoeffegoverflow
+	JMP residualcoeffegunary
+
+residualcoeffegsuffix:
+	BEQZ X30, residualcoeffpositive
+	ADD $-1, X30
+	MOV $4, X8
+	JMP residualcoeffbypass
+
+residualcoeffegsuffixafter:
+	SLL X30, X28, X28
+	ADD X28, X26
+	JMP residualcoeffegsuffix
+
+residualcoeffegoverflow:
+	MOV $1, X5
+	MOVB X5, cERR(X10)
+
+residualcoeffpositive:
+	ADD $tLEVELNEXT+8, X18, X5
+	ADD X5, X22, X5
+	MOVBU (X5), X22
+	JMP residualcoeffsign
+
+residualcoeffzero:
+	ADD $tLEVELNEXT, X18, X5
+	ADD X5, X22, X5
+	MOVBU (X5), X22
+
+residualcoeffsign:
+	MOV $5, X8
+	JMP residualcoeffbypass
+
+residualcoeffsignafter:
+	ADD $1, X26
+	BEQZ X28, residualcoeffstore
+	NEG X26, X26
+
+residualcoeffstore:
+	ADD X12, X23, X5
+	MOVBU (X5), X5
+	SLLI $2, X5, X5
+	ADD X11, X5, X5
+	MOVW X26, (X5)
+
+residualcoeffnext:
+	ADD $-1, X23
+	JMP residualcoeffloop
+
+residualcoeffdone:
+	MOVW X14, cRANGE(X10)
+	MOVW X15, cOFFSET(X10)
+	SUB X17, X20, X5
+	MOV X5, cPOS(X10)
+	MOV cDLEN(X10), X6
+	SLLI $3, X6, X6
+	BGE X6, X5, residualreturn
+	MOV $1, X7
+	MOVB X7, cERR(X10)
+
+residualreturn:
+	RET
+
+residualcoeffbypass:
+	BNEZ X17, residualcoeffbypassready
+	JMP residualrefill
+
+residualcoeffbypassready:
+	SRLI $63, X16, X28
+	SLLI $1, X16, X16
+	ADD $-1, X17
+	SLLI $1, X15, X15
+	OR X28, X15, X15
+	BLTU X15, X14, residualcoeffbypasszero
+	SUB X14, X15, X15
+	MOV $1, X28
+	JMP residualcoeffbypassreturn
+
+residualcoeffbypasszero:
+	MOV $0, X28
+
+residualcoeffbypassreturn:
+	MOV $3, X5
+	BEQ X8, X5, residualcoeffegunaryafter
+	MOV $4, X5
+	BEQ X8, X5, residualcoeffegsuffixafter
+	JMP residualcoeffsignafter
+
+residualsigrefill:
+	MOV $0, X8
+
+residualrefill:
+	SRLI $3, X20, X5
+	MOV cDLEN(X10), X6
+	SUB X5, X6, X7
+	MOV $8, X28
+	BLT X7, X28, residualtail
+
+	MOV cDATA(X10), X29
+	ADD X5, X29, X29
+	MOV (X29), X29
+	REV8 X29, X29
+	JMP residualhave
+
+residualtail:
+	MOV cDATA(X10), X29
+	MOV $0, X29
+	MOV $8, X28
+
+residualtailbyte:
+	SLLI $8, X29, X29
+	BGE X5, X6, residualtailpad
+	MOV cDATA(X10), X7
+	ADD X5, X7, X7
+	MOVBU (X7), X7
+	OR X7, X29, X29
+
+residualtailpad:
+	ADD $1, X5
+	ADD $-1, X28
+	BNEZ X28, residualtailbyte
+
+residualhave:
+	ANDI $7, X20, X5
+	SLL X5, X29, X29
+	MOV $64, X6
+	SUB X5, X6, X6
+	MOV $64, X7
+	SUB X17, X7, X7
+	BGE X7, X6, residualtake
+	MOV X7, X6
+
+residualtake:
+	SRL X17, X29, X29
+	OR X29, X16, X16
+	ADD X6, X17
+	ADD X6, X20
+	BEQZ X8, residualsigback
+	MOV $1, X5
+	BEQ X8, X5, residualcoefffirst
+	MOV $2, X5
+	BEQ X8, X5, residualcoeffgreaterbin
+	JMP residualcoeffbypassready

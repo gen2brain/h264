@@ -438,6 +438,7 @@ func (d *Decoder) decodeSliceDataCAVLC(nal NALUnit, h *SliceHeader) error {
 }
 
 func (d *Decoder) decodeSkip(addr int32, h *SliceHeader, qpY int32) {
+	d.mbs[addr].sliceID = d.sliceID
 	d.mbs[addr].field = d.curField
 	d.startMB(addr)
 

@@ -401,3 +401,313 @@ coefftake:
 	CMP $2, R22
 	BEQ coeffgreaterbin
 	B   coeffbypassready
+
+TEXT ·residualBlockAsmARM64(SB), NOSPLIT, $0-80
+	MOVD c+0(FP), R0
+	MOVD dst+8(FP), R1
+	MOVD scan+16(FP), R2
+	MOVD sigTab+40(FP), R3
+	MOVD sigBase+24(FP), R22
+	MOVD lastBase+32(FP), R23
+	MOVD absBase+64(FP), R11
+	MOVD gt1+72(FP), R16
+
+	MOVD $·cabacTab(SB), R8
+	ADD  $tNEXT, R8, R19
+	ADD  $tNORM, R8, R21
+
+	MOVWU cRANGE(R0), R4
+	MOVWU cOFFSET(R0), R5
+	MOVD  cPOS(R0), R26
+	MOVD  $0, R6
+	MOVD  $0, R7
+	MOVD  $0, R10
+	MOVD  $0, R9
+
+residualsigloop:
+	CMP $16, R7
+	BLT residualsigrefill
+
+residualsigback:
+	MOVD maxCoeff+56(FP), R12
+	SUB  $1, R12
+	CMP R12, R9
+	BGE residualsigfull
+
+	MOVBU (R3)(R9), R14
+	ADD   R22, R14, R14
+	MOVD  R14, R12
+	DECISION(residualsiglps, residualsigren)
+	CBZ R14, residualsignext
+
+	MOVD $1, R15
+	LSL  R9, R15, R15
+	ORR  R15, R10
+	MOVD  lastTab+48(FP), R24
+	MOVBU (R24)(R9), R14
+	ADD   R23, R14, R14
+	MOVD  R14, R12
+	DECISION(residuallastlps, residuallastren)
+	CBNZ R14, residualsighit
+
+residualsignext:
+	ADD $1, R9
+	B   residualsigloop
+
+residualsighit:
+	ADD  $1, R9
+	B    residualsigdone
+
+residualsigfull:
+	MOVD maxCoeff+56(FP), R9
+
+residualsigdone:
+	SUB  $1, R9, R12
+	MOVD $1, R15
+	LSL  R12, R15, R15
+	ORR  R15, R10
+	SUB  $1, R9
+	MOVD $0, R27
+
+residualcoeffloop:
+	CMP  $0, R9
+	BLT  residualcoeffdone
+	MOVD $1, R12
+	LSL  R9, R12, R12
+	TST  R10, R12
+	BEQ  residualcoeffnext
+	CMP  $16, R7
+	BGE  residualcoefffirst
+	MOVD $1, R22
+	B    residualcoeffrefill
+
+residualcoefffirst:
+	MOVD  $0, R17
+	MOVD  R8, R24
+	ADD   $tLEVEL1, R24
+	MOVBU (R24)(R27), R12
+	ADD   R11, R12
+	DECISION(residualfirstlps, residualfirstren)
+	CBZ  R14, residualcoeffzero
+
+	MOVD $1, R17
+	LSL  $3, R16, R12
+	ADD  R27, R12
+	MOVD  R8, R24
+	ADD   $tGT1, R24
+	MOVBU (R24)(R12), R12
+	ADD   R11, R12, R23
+
+residualcoeffgreater:
+	CMP  $14, R17
+	BGE  residualcoeffeg
+	CMP  $16, R7
+	BGE  residualcoeffgreaterbin
+	MOVD $2, R22
+	B    residualcoeffrefill
+
+residualcoeffgreaterbin:
+	MOVD R23, R12
+	DECISION(residualgreaterlps, residualgreaterren)
+	CBZ  R14, residualcoeffpositive
+	ADD  $1, R17
+	B    residualcoeffgreater
+
+residualcoeffeg:
+	MOVD $0, R20
+
+residualcoeffegunary:
+	MOVD $3, R22
+	B    residualcoeffbypass
+
+residualcoeffegunaryafter:
+	CBZ  R14, residualcoeffegsuffix
+	MOVD $1, R12
+	LSL  R20, R12, R12
+	ADD  R12, R17
+	ADD  $1, R20
+	CMP  $30, R20
+	BGT  residualcoeffegoverflow
+	B    residualcoeffegunary
+
+residualcoeffegsuffix:
+	CBZ  R20, residualcoeffpositive
+	SUB  $1, R20
+	MOVD $4, R22
+	B    residualcoeffbypass
+
+residualcoeffegsuffixafter:
+	LSL R20, R14, R14
+	ADD R14, R17
+	B   residualcoeffegsuffix
+
+residualcoeffegoverflow:
+	MOVD $1, R12
+	MOVB R12, cERR(R0)
+
+residualcoeffpositive:
+	MOVD  R8, R24
+	ADD   $tLEVELNEXT+8, R24
+	MOVBU (R24)(R27), R27
+	B     residualcoeffsign
+
+residualcoeffzero:
+	MOVD  R8, R24
+	ADD   $tLEVELNEXT, R24
+	MOVBU (R24)(R27), R27
+
+residualcoeffsign:
+	MOVD $5, R22
+	B    residualcoeffbypass
+
+residualcoeffsignafter:
+	ADD  $1, R17
+	CBZ  R14, residualcoeffstore
+	NEG  R17, R17
+
+residualcoeffstore:
+	MOVBU (R2)(R9), R12
+	MOVW  R17, (R1)(R12<<2)
+
+residualcoeffnext:
+	SUB $1, R9
+	B   residualcoeffloop
+
+residualcoeffdone:
+	MOVW R4, cRANGE(R0)
+	MOVW R5, cOFFSET(R0)
+	SUB  R7, R26, R12
+	MOVD R12, cPOS(R0)
+	MOVD cDLEN(R0), R13
+	LSL  $3, R13
+	CMP  R13, R12
+	BLE  residualcoeffreturn
+	MOVD $1, R13
+	MOVB R13, cERR(R0)
+
+residualcoeffreturn:
+	RET
+
+residualcoeffbypass:
+	CBNZ R7, residualcoeffbypassready
+	B    residualcoeffrefill
+
+residualcoeffbypassready:
+	LSR  $63, R6, R14
+	LSL  $1, R6
+	SUB  $1, R7
+	LSL  $1, R5
+	ORR  R14, R5
+	CMP  R4, R5
+	BLO  residualcoeffbypasszero
+	SUB  R4, R5
+	MOVD $1, R14
+	B    residualcoeffbypassreturn
+
+residualcoeffbypasszero:
+	MOVD $0, R14
+
+residualcoeffbypassreturn:
+	CMP  $3, R22
+	BEQ  residualcoeffegunaryafter
+	CMP  $4, R22
+	BEQ  residualcoeffegsuffixafter
+	B    residualcoeffsignafter
+
+residualsigrefill:
+	LSR  $3, R26, R12
+	MOVD cDLEN(R0), R13
+	SUB  R12, R13, R14
+	CMP  $8, R14
+	BLT  residualsigtail
+	MOVD cDATA(R0), R15
+	ADD  R12, R15
+	MOVD (R15), R15
+	REV  R15, R15
+	B    residualsighave
+
+residualsigtail:
+	MOVD cDATA(R0), R24
+	MOVD $0, R15
+	MOVD $8, R25
+
+residualsigtailbyte:
+	LSL $8, R15
+	CMP R13, R12
+	BGE residualsigtailpad
+	MOVBU (R24)(R12), R14
+	ORR   R14, R15
+
+residualsigtailpad:
+	ADD  $1, R12
+	SUB  $1, R25
+	CBNZ R25, residualsigtailbyte
+
+residualsighave:
+	AND  $7, R26, R12
+	LSL  R12, R15, R15
+	MOVD $64, R13
+	SUB  R12, R13, R13
+	MOVD $64, R14
+	SUB  R7, R14, R14
+	CMP  R14, R13
+	BLE  residualsigtake
+	MOVD R14, R13
+
+residualsigtake:
+	LSR R7, R15, R15
+	ORR R15, R6
+	ADD R13, R7
+	ADD R13, R26
+	B   residualsigback
+
+residualcoeffrefill:
+	LSR  $3, R26, R12
+	MOVD cDLEN(R0), R13
+	SUB  R12, R13, R14
+	CMP  $8, R14
+	BLT  residualcoefftail
+	MOVD cDATA(R0), R15
+	ADD  R12, R15
+	MOVD (R15), R15
+	REV  R15, R15
+	B    residualcoeffhave
+
+residualcoefftail:
+	MOVD cDATA(R0), R24
+	MOVD $0, R15
+	MOVD $8, R25
+
+residualcoefftailbyte:
+	LSL $8, R15
+	CMP R13, R12
+	BGE residualcoefftailpad
+	MOVBU (R24)(R12), R14
+	ORR   R14, R15
+
+residualcoefftailpad:
+	ADD  $1, R12
+	SUB  $1, R25
+	CBNZ R25, residualcoefftailbyte
+
+residualcoeffhave:
+	AND  $7, R26, R12
+	LSL  R12, R15, R15
+	MOVD $64, R13
+	SUB  R12, R13, R13
+	MOVD $64, R14
+	SUB  R7, R14, R14
+	CMP  R14, R13
+	BLE  residualcoefftake
+	MOVD R14, R13
+
+residualcoefftake:
+	LSR R7, R15, R15
+	ORR R15, R6
+	ADD R13, R7
+	ADD R13, R26
+	CMP $1, R22
+	BEQ residualcoefffirst
+	CMP $2, R22
+	BEQ residualcoeffgreaterbin
+	B   residualcoeffbypassready

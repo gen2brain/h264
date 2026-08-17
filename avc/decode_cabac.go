@@ -1066,6 +1066,17 @@ func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCo
 		lastTab = sigTab
 	}
 
+	absBase := int(coeffAbsLevelOffset[cat])
+
+	gt1 := 0
+	if cat == 3 {
+		gt1 = 1
+	}
+
+	if residualBlock(ca, &dst[0], &scan[0], sigBase, lastBase, sigTab, lastTab, maxCoeff, absBase, gt1) {
+		return
+	}
+
 	sig := &d.sig
 
 	var numCoeff int
@@ -1073,13 +1084,6 @@ func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCo
 		numCoeff = significanceAsm(ca, sig, sigBase, lastBase, sigTab, lastTab, maxCoeff)
 	} else {
 		numCoeff = ca.significance(sig, sigBase, lastBase, sigTab, lastTab, maxCoeff)
-	}
-
-	absBase := int(coeffAbsLevelOffset[cat])
-
-	gt1 := 0
-	if cat == 3 {
-		gt1 = 1
 	}
 
 	if len(ca.data)-ca.pos/8 >= 8 && coeffLevel(ca, &dst[0], &scan[0], sig, numCoeff, absBase, gt1) {

@@ -559,6 +559,263 @@ func decodeLevels(c *cabac, dst *[64]int32, scan *[64]uint8, sig *[64]uint8, num
 	}
 }
 
+func decodeResidualSequential(c *cabac, dst *[64]int32, scan *[64]uint8, b sigBlock) int {
+	var sig [64]uint8
+
+	sigBase := int(sigCoeffOffset[b.field][b.cat])
+	lastBase := int(lastCoeffOffset[b.field][b.cat])
+	numCoeff := c.significance(&sig, sigBase, lastBase, b.sigTab, b.lastTab, b.maxCoeff)
+	gt1 := 0
+	if b.cat == 3 {
+		gt1 = 1
+	}
+
+	decodeLevels(c, dst, scan, &sig, numCoeff, int(coeffAbsLevelOffset[b.cat]), gt1)
+
+	return numCoeff
+}
+
+func decodeResidualFused(c *cabac, dst *[64]int32, scan *[64]uint8, b sigBlock) int {
+	var sig [64]uint8
+
+	sigBase := int(sigCoeffOffset[b.field][b.cat])
+	lastBase := int(lastCoeffOffset[b.field][b.cat])
+	numCoeff := b.maxCoeff
+
+	for i := 0; i < numCoeff-1; i++ {
+		v := c.decision(sigBase + int(b.sigTab[i]))
+		sig[i] = uint8(v)
+		if v != 0 && c.decision(lastBase+int(b.lastTab[i])) != 0 {
+			numCoeff = i + 1
+		}
+	}
+
+	sig[numCoeff-1] = 1
+	absBase := int(coeffAbsLevelOffset[b.cat])
+	gt1 := 0
+	if b.cat == 3 {
+		gt1 = 1
+	}
+	node := 0
+
+	for i := numCoeff - 1; i >= 0; i-- {
+		if sig[i] == 0 {
+			continue
+		}
+
+		m := int32(0)
+		if c.decision(absBase+int(coeffAbsLevel1Ctx[node])) != 0 {
+			m = 1
+			ctx := absBase + int(coeffAbsLevelGt1Ctx[gt1][node])
+			for m < 14 && c.decision(ctx) != 0 {
+				m++
+			}
+			if m == 14 {
+				m += bypassEGk(c, 0)
+			}
+			node = int(levelTransition[1][node])
+		} else {
+			node = int(levelTransition[0][node])
+		}
+
+		v := m + 1
+		if c.bypass() != 0 {
+			v = -v
+		}
+		dst[scan[i]] = v
+	}
+
+	return numCoeff
+}
+
+func residualScan(b sigBlock, permute bool, r *rand.Rand) [64]uint8 {
+	var scan [64]uint8
+
+	switch b.cat {
+	case 1, 4:
+		copy(scan[:], zigzag4x4[1:])
+	case 3:
+		if b.maxCoeff == 4 {
+			copy(scan[:], chroma420DCScan[:])
+		} else {
+			copy(scan[:], chroma422DCScan[:])
+		}
+	case 5:
+		copy(scan[:], zigzag8x8[:])
+	default:
+		copy(scan[:], zigzag4x4[:])
+	}
+
+	if permute {
+		r.Shuffle(b.maxCoeff, func(i, j int) { scan[i], scan[j] = scan[j], scan[i] })
+	}
+
+	return scan
+}
+
+func replayResidualPrefix(c *cabac, ops []binOp) {
+	for _, op := range ops {
+		if op.kind == opDecision {
+			c.decision(op.ctxIdx)
+		} else {
+			c.bypass()
+		}
+	}
+}
+
+func TestResidualCABACScalarFused(t *testing.T) {
+	r := rand.New(rand.NewPCG(41, 43))
+	magnitudes := [...]int32{1, 2, 3, 14, 15, 16, 127, 2048}
+	b := sigBlocks()[0]
+
+	for _, tc := range []struct {
+		name  string
+		level int32
+	}{
+		{"m13", 14},
+		{"m14", 15},
+	} {
+		var (
+			sig    [64]uint8
+			levels [64]int32
+		)
+		sig[0] = 1
+		levels[0] = tc.level
+		scan := residualScan(b, false, r)
+
+		var e cabacEncoder
+		e.initContexts(0, 26)
+		e.init()
+		encodeSignificance(&e, b, sig[:], 1)
+		encodeLevels(&e, b.cat, 0, &sig, 1, &levels)
+		e.terminate(1)
+		data := append(append([]byte(nil), e.buf...), make([]byte, 16)...)
+
+		var start cabac
+		start.initContexts(0, 26)
+		start.init(data)
+		want, got := start, start
+		var wantDst, gotDst [64]int32
+		wantN := decodeResidualFused(&want, &wantDst, &scan, b)
+		gotN := wantN
+		fused := residualBlock(&got, &gotDst[0], &scan[0], int(sigCoeffOffset[b.field][b.cat]), int(lastCoeffOffset[b.field][b.cat]), b.sigTab, b.lastTab, b.maxCoeff, int(coeffAbsLevelOffset[b.cat]), 0)
+		if significanceAsm != nil && !fused {
+			t.Fatalf("%s: fused residual path was not selected", tc.name)
+		}
+		if !fused {
+			gotN = decodeResidualFused(&got, &gotDst, &scan, b)
+		}
+		if want.codIRange == 0 || want.codIOffset == 0 || want.codIRange == want.codIOffset {
+			t.Fatalf("%s: trivial final range/offset %d/%d", tc.name, want.codIRange, want.codIOffset)
+		}
+		if gotN != wantN || gotDst != wantDst || got.codIRange != want.codIRange ||
+			got.codIOffset != want.codIOffset || got.pos != want.pos || got.err != want.err || got.state != want.state {
+			t.Fatalf("%s: numCoeff %d/%d dst %v/%v range %d/%d offset %d/%d pos %d/%d err %v/%v state %v",
+				tc.name, gotN, wantN, gotDst, wantDst, got.codIRange, want.codIRange,
+				got.codIOffset, want.codIOffset, got.pos, want.pos, got.err, want.err, got.state != want.state)
+		}
+	}
+
+	for _, b := range sigBlocks() {
+		for _, qp := range []int32{0, 26, 51} {
+			for permute := range 2 {
+				for range 24 {
+					var (
+						sig    [64]uint8
+						levels [64]int32
+					)
+					numCoeff := 1 + r.IntN(b.maxCoeff)
+					for i := range numCoeff {
+						if i == numCoeff-1 || r.IntN(3) == 0 {
+							sig[i] = 1
+							v := magnitudes[r.IntN(len(magnitudes))]
+							if r.IntN(2) != 0 {
+								v = -v
+							}
+							levels[i] = v
+						}
+					}
+
+					scan := residualScan(b, permute != 0, r)
+					ops := make([]binOp, 1+r.IntN(32))
+					for i := range ops {
+						if r.IntN(4) == 0 {
+							ops[i] = binOp{kind: opBypass, val: uint32(r.IntN(2))}
+						} else {
+							ops[i] = binOp{kind: opDecision, ctxIdx: r.IntN(1024), val: uint32(r.IntN(2))}
+						}
+					}
+
+					initType := r.IntN(4)
+					var e cabacEncoder
+					e.initContexts(initType, qp)
+					e.init()
+					for _, op := range ops {
+						if op.kind == opDecision {
+							e.decision(op.ctxIdx, op.val)
+						} else {
+							e.bypass(op.val)
+						}
+					}
+					encodeSignificance(&e, b, sig[:], numCoeff)
+					gt1 := 0
+					if b.cat == 3 {
+						gt1 = 1
+					}
+					encodeLevels(&e, b.cat, gt1, &sig, numCoeff, &levels)
+					e.terminate(1)
+
+					for _, n := range []int{len(e.buf), len(e.buf) / 2, 1, 0} {
+						var start cabac
+						start.initContexts(initType, qp)
+						start.init(e.buf[:n])
+						replayResidualPrefix(&start, ops)
+
+						want, got := start, start
+						var wantDst, gotDst [64]int32
+						for i := range wantDst {
+							wantDst[i] = int32(-4096 - i)
+							gotDst[i] = wantDst[i]
+						}
+
+						wantN := decodeResidualFused(&want, &wantDst, &scan, b)
+						gotN := wantN
+						gt1 := 0
+						if b.cat == 3 {
+							gt1 = 1
+						}
+						if !residualBlock(&got, &gotDst[0], &scan[0], int(sigCoeffOffset[b.field][b.cat]), int(lastCoeffOffset[b.field][b.cat]), b.sigTab, b.lastTab, b.maxCoeff, int(coeffAbsLevelOffset[b.cat]), gt1) {
+							gotN = decodeResidualFused(&got, &gotDst, &scan, b)
+						}
+						if gotN != wantN || gotDst != wantDst || got.codIRange != want.codIRange ||
+							got.codIOffset != want.codIOffset || got.pos != want.pos || got.err != want.err || got.state != want.state {
+							t.Fatalf("cat %d field %d qp %d init %d permute %t over %d bytes: numCoeff %d/%d dst %v/%v range %d/%d offset %d/%d pos %d/%d err %v/%v state %v",
+								b.cat, b.field, qp, initType, permute != 0, n, gotN, wantN, gotDst, wantDst,
+								got.codIRange, want.codIRange, got.codIOffset, want.codIOffset, got.pos, want.pos,
+								got.err, want.err, got.state != want.state)
+						}
+
+						if n == len(e.buf) && !want.err {
+							var expected [64]int32
+							for i := range expected {
+								expected[i] = int32(-4096 - i)
+							}
+							for i := range numCoeff {
+								if sig[i] != 0 {
+									expected[scan[i]] = levels[i]
+								}
+							}
+							if gotDst != expected {
+								t.Fatalf("cat %d field %d qp %d init %d permute %t: dst %v, want %v", b.cat, b.field, qp, initType, permute != 0, gotDst, expected)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestCoeffLevelASM(t *testing.T) {
 	r := rand.New(rand.NewPCG(31, 37))
 	var scan [64]uint8
