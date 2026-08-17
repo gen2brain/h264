@@ -99,6 +99,14 @@ func (d *Decoder) refListLen(list int) int {
 
 // predictPart runs the prediction of 8.4.2 for one partition.
 func (d *Decoder) predictPart(addr int32, x, y, w, h int, m mvInfo) {
+	if d.lay.pic.Y16 != nil {
+		d.predictPartWide(addr, x, y, w, h, m)
+		return
+	}
+	d.predictPart8(addr, x, y, w, h, m)
+}
+
+func (d *Decoder) predictPart8(addr int32, x, y, w, h int, m mvInfo) {
 	cur := d.lay.pic
 
 	px := d.lay.x + x
@@ -167,6 +175,55 @@ func (d *Decoder) predictPart(addr int32, x, y, w, h int, m mvInfo) {
 		d.biWeightsChroma(&wt, m.refIdx[0], m.refIdx[1], comp)
 
 		combine(dst[cyp*cur.StrideC+cxp:], cur.StrideC, b0, b1, cw, ch, &wt)
+	}
+}
+
+func (d *Decoder) predictPartWide(addr int32, x, y, w, h int, m mvInfo) {
+	cur := d.lay.pic
+	px, py := d.lay.x+x, d.lay.y+y
+	var e0, e1 refPic
+	r0 := d.refEntry(&e0, 0, m.refIdx[0])
+	r1 := d.refEntry(&e1, 1, m.refIdx[1])
+	have0 := m.refIdx[0] >= 0 && r0.pic != nil
+	have1 := m.refIdx[1] >= 0 && r1.pic != nil
+	if !have0 && !have1 {
+		return
+	}
+	if have0 != have1 {
+		list, r := 0, r0
+		if have1 {
+			list, r = 1, r1
+		}
+		d.motionCompensateWide(r, x, y, w, h, m.mv[list], m.refIdx[list], list)
+		return
+	}
+	b0, b1 := &d.mcB016, &d.mcB116
+	d.predictLumaWide(r0, b0[:], 0, w, x, y, w, h, m.mv[0])
+	d.predictLumaWide(r1, b1[:], 0, w, x, y, w, h, m.mv[1])
+	var wt biWeight
+	d.biWeights(&wt, m.refIdx[0], m.refIdx[1])
+	combineWide(cur.Y16[py*cur.StrideY+px:], cur.StrideY, b0, b1, w, h, &wt)
+	if cur.WidthC == 0 {
+		return
+	}
+	cw, ch := w>>d.subWShift, h>>d.subHShift
+	cxp, cyp := px>>d.subWShift, py>>d.subHShift
+	var g0, g1 mcPart16
+	d.chromaGeomWide(&g0, r0, cxp, cyp, cw, ch, m.mv[0])
+	d.chromaGeomWide(&g1, r1, cxp, cyp, cw, ch, m.mv[1])
+	for comp := range 2 {
+		g0.src, g1.src = r0.pic.Cb16, r1.pic.Cb16
+		if comp == 1 {
+			g0.src, g1.src = r0.pic.Cr16, r1.pic.Cr16
+		}
+		predChromaWide(&d.mc, b0[:], 0, cw, &g0)
+		predChromaWide(&d.mc, b1[:], 0, cw, &g1)
+		dst := cur.Cb16
+		if comp == 1 {
+			dst = cur.Cr16
+		}
+		d.biWeightsChroma(&wt, m.refIdx[0], m.refIdx[1], comp)
+		combineWide(dst[cyp*cur.StrideC+cxp:], cur.StrideC, b0, b1, cw, ch, &wt)
 	}
 }
 

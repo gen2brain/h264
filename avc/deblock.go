@@ -404,6 +404,12 @@ func filterLumaLine(ps []uint8, pOff, pStep int, qs []uint8, qOff, qStep int,
 }
 
 func (d *Decoder) deblockPicture(slices []sliceParams) {
+	if d.cur.Y16 != nil {
+		d.deblockPicture16(slices)
+
+		return
+	}
+
 	for addr := range d.mbWidth * d.mbHeight {
 		sp := &slices[d.mbs[addr].sliceID]
 		if sp.disableIDC == 1 {
@@ -411,6 +417,309 @@ func (d *Decoder) deblockPicture(slices []sliceParams) {
 		}
 
 		d.deblockMB(addr, sp)
+	}
+}
+
+func filterLumaNormal16(ps []uint16, pOff, pStep int, qs []uint16, qOff, qStep int, tc0 int32, e *edgeParams) {
+	p0 := int32(ps[pOff])
+	p1 := int32(ps[pOff+pStep])
+	p2 := int32(ps[pOff+2*pStep])
+	q0 := int32(qs[qOff])
+	q1 := int32(qs[qOff+qStep])
+	q2 := int32(qs[qOff+2*qStep])
+	if abs32(p0-q0) >= e.alphaY || abs32(p1-p0) >= e.betaY || abs32(q1-q0) >= e.betaY {
+		return
+	}
+	ap := abs32(p2 - p0)
+	aq := abs32(q2 - q0)
+	tc := tc0
+	if ap < e.betaY {
+		tc++
+	}
+	if aq < e.betaY {
+		tc++
+	}
+	delta := clip3(-tc, tc, (((q0-p0)<<2)+(p1-q1)+4)>>3)
+	ps[pOff] = uint16(clip1(p0+delta, e.maxY))
+	qs[qOff] = uint16(clip1(q0-delta, e.maxY))
+	if ap < e.betaY {
+		ps[pOff+pStep] = uint16(p1 + clip3(-tc0, tc0, (p2+((p0+q0+1)>>1)-(p1<<1))>>1))
+	}
+	if aq < e.betaY {
+		qs[qOff+qStep] = uint16(q1 + clip3(-tc0, tc0, (q2+((p0+q0+1)>>1)-(q1<<1))>>1))
+	}
+}
+
+func filterLumaStrong16(ps []uint16, pOff, pStep int, qs []uint16, qOff, qStep int, e *edgeParams) {
+	p0 := int32(ps[pOff])
+	p1 := int32(ps[pOff+pStep])
+	p2 := int32(ps[pOff+2*pStep])
+	p3 := int32(ps[pOff+3*pStep])
+	q0 := int32(qs[qOff])
+	q1 := int32(qs[qOff+qStep])
+	q2 := int32(qs[qOff+2*qStep])
+	q3 := int32(qs[qOff+3*qStep])
+	if abs32(p0-q0) >= e.alphaY || abs32(p1-p0) >= e.betaY || abs32(q1-q0) >= e.betaY {
+		return
+	}
+	small := abs32(p0-q0) < (e.alphaY>>2)+2
+	if abs32(p2-p0) < e.betaY && small {
+		ps[pOff] = uint16((p2 + 2*p1 + 2*p0 + 2*q0 + q1 + 4) >> 3)
+		ps[pOff+pStep] = uint16((p2 + p1 + p0 + q0 + 2) >> 2)
+		ps[pOff+2*pStep] = uint16((2*p3 + 3*p2 + p1 + p0 + q0 + 4) >> 3)
+	} else {
+		ps[pOff] = uint16((2*p1 + p0 + q1 + 2) >> 2)
+	}
+	if abs32(q2-q0) < e.betaY && small {
+		qs[qOff] = uint16((q2 + 2*q1 + 2*q0 + 2*p0 + p1 + 4) >> 3)
+		qs[qOff+qStep] = uint16((q2 + q1 + q0 + p0 + 2) >> 2)
+		qs[qOff+2*qStep] = uint16((2*q3 + 3*q2 + q1 + q0 + p0 + 4) >> 3)
+	} else {
+		qs[qOff] = uint16((2*q1 + q0 + p1 + 2) >> 2)
+	}
+}
+
+func filterChroma16(ps []uint16, pOff, pStep int, qs []uint16, qOff, qStep int, bS int32, e *edgeParams) {
+	p0 := int32(ps[pOff])
+	p1 := int32(ps[pOff+pStep])
+	q0 := int32(qs[qOff])
+	q1 := int32(qs[qOff+qStep])
+	if abs32(p0-q0) >= e.alphaC || abs32(p1-p0) >= e.betaC || abs32(q1-q0) >= e.betaC {
+		return
+	}
+	if bS == 4 {
+		ps[pOff] = uint16((2*p1 + p0 + q1 + 2) >> 2)
+		qs[qOff] = uint16((2*q1 + q0 + p1 + 2) >> 2)
+		return
+	}
+	tc := int32(tc0Table[e.indexAC][bS-1])<<e.shiftC + 1
+	delta := clip3(-tc, tc, (((q0-p0)<<2)+(p1-q1)+4)>>3)
+	ps[pOff] = uint16(clip1(p0+delta, e.maxC))
+	qs[qOff] = uint16(clip1(q0-delta, e.maxC))
+}
+
+func filterLumaEdge16(pix []uint16, off, pStep, step int, bs *[4]int32, e *edgeParams) {
+	if e.alphaY == 0 {
+		return
+	}
+	for g, bS := range bs {
+		if bS == 0 {
+			continue
+		}
+		o := off + 4*g*step
+		for range 4 {
+			if bS == 4 {
+				filterLumaStrong16(pix, o+pStep, pStep, pix, o, -pStep, e)
+			} else {
+				filterLumaNormal16(pix, o+pStep, pStep, pix, o, -pStep, int32(tc0Table[e.indexAY][bS-1])<<e.shiftY, e)
+			}
+			o += step
+		}
+	}
+}
+
+func filterChromaEdge16(pix []uint16, off, pStep, step int, bs *[4]int32, e *edgeParams) {
+	if e.alphaC == 0 {
+		return
+	}
+	for g, bS := range bs {
+		if bS != 0 {
+			o := off + 2*g*step
+			for range 2 {
+				filterChroma16(pix, o+pStep, pStep, pix, o, -pStep, bS, e)
+				o += step
+			}
+		}
+	}
+}
+
+func (d *Decoder) deblockPicture16(slices []sliceParams) {
+	for addr := range d.mbWidth * d.mbHeight {
+		sp := &slices[d.mbs[addr].sliceID]
+		if sp.disableIDC != 1 {
+			d.deblockMB16(addr, sp)
+		}
+	}
+}
+
+func (d *Decoder) lumaLine16(pl mbLayout, px, py int, ql mbLayout, qx, qy int, vertical bool, bS int32, e *edgeParams) {
+	ps, qs := -1, 1
+	if !vertical {
+		ps, qs = -pl.pic.StrideY, ql.pic.StrideY
+	}
+	po := (pl.y+py)*pl.pic.StrideY + pl.x + px
+	qo := (ql.y+qy)*ql.pic.StrideY + ql.x + qx
+	if bS == 4 {
+		filterLumaStrong16(pl.pic.Y16, po, ps, ql.pic.Y16, qo, qs, e)
+	} else {
+		filterLumaNormal16(pl.pic.Y16, po, ps, ql.pic.Y16, qo, qs, int32(tc0Table[e.indexAY][bS-1])<<e.shiftY, e)
+	}
+}
+
+func (d *Decoder) chromaLine16(pl mbLayout, px, py int, ql mbLayout, qx, qy, comp int, vertical bool, bS int32, e *edgeParams) {
+	pp, qp := pl.pic.Cb16, ql.pic.Cb16
+	if comp == 1 {
+		pp, qp = pl.pic.Cr16, ql.pic.Cr16
+	}
+	ps, qs := -1, 1
+	if !vertical {
+		ps, qs = -pl.pic.StrideC, ql.pic.StrideC
+	}
+	pcx, pcy := d.chromaOrigin(pl)
+	qcx, qcy := d.chromaOrigin(ql)
+	filterChroma16(pp, (pcy+py)*pl.pic.StrideC+pcx+px, ps, qp, (qcy+qy)*ql.pic.StrideC+qcx+qx, qs, bS, e)
+}
+
+func (d *Decoder) deblockMB16(addr int32, sp *sliceParams) {
+	mb, lay, n := &d.mbs[addr], d.layout(addr), d.neighborsFor(addr, true)
+	e := [2]edgeParams{d.edgeParamsFor(addr, addr, sp, 0), d.edgeParamsFor(addr, addr, sp, 1)}
+	chroma := d.cur.WidthC != 0
+	d.deblockLeftEdge16(addr, mb, lay, &n, sp, chroma)
+	d.deblockInner16(addr, mb, lay, &e, chroma, true)
+	d.deblockTopEdge16(addr, mb, lay, &n, sp, chroma)
+	d.deblockInner16(addr, mb, lay, &e, chroma, false)
+}
+
+func (d *Decoder) deblockInner16(addr int32, mb *mbInfo, lay mbLayout, e *[2]edgeParams, chroma, vertical bool) {
+	if mb.cbpLuma == 0 && uniformMotion(mb) {
+		return
+	}
+	p := lay.pic
+	lp, ll := -1, p.StrideY
+	cp, cl := -1, p.StrideC
+	if !vertical {
+		lp, ll = -p.StrideY, 1
+		cp, cl = -p.StrideC, 1
+	}
+	base := lay.y*p.StrideY + lay.x
+	cx, cy := d.chromaOrigin(lay)
+	cbase := cy*p.StrideC + cx
+	shift := d.subWShift
+	if !vertical {
+		shift = d.subHShift
+	}
+	for edge := 4; edge <= 12; edge += 4 {
+		luma, ce := !mb.trans8x8 || edge == 8, chroma && edge&(4<<shift-1) == 0
+		if !luma && !ce {
+			continue
+		}
+		var bs [4]int32
+		var any int32
+		for g := range 4 {
+			pb, qb := blk4x4Idx[g][edge/4-1], blk4x4Idx[g][edge/4]
+			if !vertical {
+				pb, qb = blk4x4Idx[edge/4-1][g], blk4x4Idx[edge/4][g]
+			}
+			bs[g] = d.boundaryStrength(addr, addr, mb, mb, pb, qb, false, vertical)
+			any |= bs[g]
+		}
+		if any == 0 {
+			continue
+		}
+		if luma {
+			o := base + edge
+			if !vertical {
+				o = base + edge*p.StrideY
+			}
+			filterLumaEdge16(p.Y16, o, lp, ll, &bs, &e[0])
+		}
+		if ce {
+			o := cbase + edge>>shift
+			if !vertical {
+				o = cbase + (edge>>shift)*p.StrideC
+			}
+			for comp := range 2 {
+				plane := p.Cb16
+				if comp == 1 {
+					plane = p.Cr16
+				}
+				d.filterChromaMbEdge16(plane, o, cp, cl, &bs, &e[comp], vertical)
+			}
+		}
+	}
+}
+
+func (d *Decoder) filterChromaMbEdge16(pix []uint16, off, pStep, step int, bs *[4]int32, e *edgeParams, vertical bool) {
+	if !vertical || d.subHeightC == 2 {
+		filterChromaEdge16(pix, off, pStep, step, bs, e)
+		return
+	}
+	for half := range 2 {
+		h := [4]int32{bs[2*half], bs[2*half], bs[2*half+1], bs[2*half+1]}
+		filterChromaEdge16(pix, off+half*8*step, pStep, step, &h, e)
+	}
+}
+
+func (d *Decoder) deblockLeftEdge16(addr int32, mb *mbInfo, lay mbLayout, n *neighbors, sp *sliceParams, chroma bool) {
+	for y := range 16 {
+		a, _, yw := d.loc(n, -1, y, 16, 16)
+		if a == mbUnavailable || d.deblockAcross(sp, addr, a) {
+			continue
+		}
+		b := d.boundaryStrength(a, addr, &d.mbs[a], mb, blk4x4Idx[yw/4][3], blk4x4Idx[y/4][0], true, true)
+		if b != 0 {
+			e := d.edgeParamsFor(a, addr, sp, 0)
+			d.lumaLine16(d.layout(a), 15, yw, lay, 0, y, true, b, &e)
+		}
+	}
+	if !chroma {
+		return
+	}
+	for comp := range 2 {
+		for y := range d.mbHeightC {
+			a, _, yw := d.loc(n, -1, y, d.mbWidthC, d.mbHeightC)
+			if a == mbUnavailable || d.deblockAcross(sp, addr, a) {
+				continue
+			}
+			b := d.boundaryStrength(a, addr, &d.mbs[a], mb, blk4x4Idx[yw>>(2-d.subHShift)][3], blk4x4Idx[y>>(2-d.subHShift)][0], true, true)
+			if b != 0 {
+				e := d.edgeParamsFor(a, addr, sp, comp)
+				d.chromaLine16(d.layout(a), d.mbWidthC-1, yw, lay, 0, y, comp, true, b, &e)
+			}
+		}
+	}
+}
+
+func (d *Decoder) deblockTopEdge16(addr int32, mb *mbInfo, lay mbLayout, n *neighbors, sp *sliceParams, chroma bool) {
+	if d.mbaff && !mb.field && addr%2 == 0 && n.pb != mbUnavailable && d.pairField(n.pb) {
+		for k := range 2 {
+			a := d.availableIn(n, addr, n.pb+int32(k))
+			if a != mbUnavailable && !d.deblockAcross(sp, addr, a) {
+				d.deblockAgainst16(addr, mb, a, d.layout(a), mbLayout{pic: d.cur.field(k), x: lay.x, y: lay.y / 2}, sp, chroma)
+			}
+		}
+		return
+	}
+	a, _, _ := d.loc(n, 0, -1, 16, 16)
+	if a == mbUnavailable || d.deblockAcross(sp, addr, a) {
+		return
+	}
+	pl := d.layout(a)
+	if d.mbaff && mb.field {
+		pl = mbLayout{pic: d.cur.field(int(addr % 2)), x: lay.x, y: lay.y - 16}
+	}
+	d.deblockAgainst16(addr, mb, a, pl, lay, sp, chroma)
+}
+
+func (d *Decoder) deblockAgainst16(addr int32, mb *mbInfo, pa int32, pl, ql mbLayout, sp *sliceParams, chroma bool) {
+	pmb := &d.mbs[pa]
+	e := [2]edgeParams{d.edgeParamsFor(pa, addr, sp, 0), d.edgeParamsFor(pa, addr, sp, 1)}
+	for x := range 16 {
+		b := d.boundaryStrength(pa, addr, pmb, mb, blk4x4Idx[3][x/4], blk4x4Idx[0][x/4], true, false)
+		if b != 0 {
+			d.lumaLine16(pl, x, 15, ql, x, 0, false, b, &e[0])
+		}
+	}
+	if !chroma {
+		return
+	}
+	for comp := range 2 {
+		for x := range d.mbWidthC {
+			b := d.boundaryStrength(pa, addr, pmb, mb, blk4x4Idx[3][x>>(2-d.subWShift)], blk4x4Idx[0][x>>(2-d.subWShift)], true, false)
+			if b != 0 {
+				d.chromaLine16(pl, x, d.mbHeightC-1, ql, x, 0, comp, false, b, &e[comp])
+			}
+		}
 	}
 }
 

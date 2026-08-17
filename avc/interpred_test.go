@@ -449,3 +449,88 @@ func TestCombineAvgAsm(t *testing.T) {
 		}
 	}
 }
+
+func TestWideInterPrediction(t *testing.T) {
+	rng := rand.New(rand.NewPCG(21, 22))
+	const (
+		stride = 29
+		width  = 23
+		height = 21
+	)
+	ref8 := make([]uint8, stride*height)
+	ref16 := make([]uint16, stride*height)
+	for i := range ref8 {
+		ref8[i] = uint8(rng.UintN(256))
+		ref16[i] = uint16(ref8[i])
+	}
+
+	for _, s := range tapSizes {
+		w, h := s[0], s[1]
+		for fy := range 4 {
+			for fx := range 4 {
+				got8 := make([]uint8, stride*height)
+				got16 := make([]uint16, stride*height)
+				var sc8, sc16 mcScratch
+				predLuma(&sc8, got8, stride+1, stride, ref8, stride, width, height, -1, height-h, fx, fy, w, h, 255)
+				predLumaWide(&sc16, got16, stride+1, stride, ref16, stride, width, height, -1, height-h, fx, fy, w, h, 255)
+				for i := range got8 {
+					if uint16(got8[i]) != got16[i] {
+						t.Fatalf("luma %dx%d %d,%d at %d: %d, want %d", w, h, fx, fy, i, got16[i], got8[i])
+					}
+				}
+			}
+		}
+	}
+
+	for _, s := range chromaSizes {
+		w, h := s[0], s[1]
+		for fy := range 8 {
+			for fx := range 8 {
+				got8 := make([]uint8, stride*height)
+				got16 := make([]uint16, stride*height)
+				p8 := mcPart{src: ref8, refStride: stride, picW: width, picH: height, x: -1, y: height - h, fx: fx, fy: fy, w: w, h: h}
+				p16 := mcPart16{src: ref16, refStride: stride, picW: width, picH: height, x: -1, y: height - h, fx: fx, fy: fy, w: w, h: h}
+				var sc8, sc16 mcScratch
+				predChroma(&sc8, got8, stride+1, stride, &p8)
+				predChromaWide(&sc16, got16, stride+1, stride, &p16)
+				for i := range got8 {
+					if uint16(got8[i]) != got16[i] {
+						t.Fatalf("chroma %dx%d %d,%d at %d: %d, want %d", w, h, fx, fy, i, got16[i], got8[i])
+					}
+				}
+			}
+		}
+	}
+
+	var a8, b8 [256]uint8
+	var a16, b16 [256]uint16
+	for i := range a8 {
+		a8[i], b8[i] = uint8(rng.UintN(256)), uint8(rng.UintN(256))
+		a16[i], b16[i] = uint16(a8[i]), uint16(b8[i])
+	}
+	wt := biWeight{w0: -23, w1: 47, o0: -12, o1: 29, logWD: 5, maxVal: 255}
+	got8 := make([]uint8, stride*height)
+	got16 := make([]uint16, stride*height)
+	combine(got8, stride, &a8, &b8, 16, 16, &wt)
+	combineWide(got16, stride, &a16, &b16, 16, 16, &wt)
+	for i := range got8 {
+		if uint16(got8[i]) != got16[i] {
+			t.Fatalf("combine at %d: %d, want %d", i, got16[i], got8[i])
+		}
+	}
+
+	for i := range a16 {
+		a16[i], b16[i] = uint16(rng.UintN(1024)), uint16(rng.UintN(1024))
+	}
+	wt = biWeight{w0: -23, w1: 47, o0: -12, o1: 29, logWD: 5, maxVal: 1023}
+	combineWide(got16, stride, &a16, &b16, 16, 16, &wt)
+	for y := range 16 {
+		for x := range 16 {
+			i := y*16 + x
+			want := clip1(((int32(a16[i])*wt.w0+int32(b16[i])*wt.w1+32)>>6)+((wt.o0+wt.o1+1)>>1), 1023)
+			if int32(got16[y*stride+x]) != want {
+				t.Fatalf("wide combine at %d,%d: %d, want %d", x, y, got16[y*stride+x], want)
+			}
+		}
+	}
+}

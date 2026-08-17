@@ -80,6 +80,34 @@ func TestDeblockLumaAsm(t *testing.T) {
 	t.Run("col", func(t *testing.T) { testDeblockLuma(t, true) })
 }
 
+func TestDeblockWideFilters(t *testing.T) {
+	e := edgeParams{alphaY: 1020, betaY: 1020, alphaC: 1020, betaC: 1020, indexAY: 51, indexAC: 51, maxY: 500, maxC: 500, shiftY: 2, shiftC: 2}
+	p := []uint16{0, 0, 0, 0, 499, 0, 0, 0, 0}
+	q := []uint16{0, 0, 0, 0, 900, 1023, 1023, 1023, 1023}
+	filterLumaNormal16(p, 4, -1, q, 4, 1, 255, &e)
+	if p[4] != 500 || q[4] >= 900 {
+		t.Fatalf("luma clipping: %d %d", p[4], q[4])
+	}
+	p = []uint16{100, 100, 100, 100, 100, 100, 100, 100, 100}
+	q = []uint16{100, 100, 100, 100, 100, 100, 100, 100, 100}
+	filterLumaStrong16(p, 4, -1, q, 4, 1, &e)
+	if p[4] != 100 || q[4] != 100 {
+		t.Fatal("strong luma changed a flat edge")
+	}
+	c := []uint16{0, 0, 1, 1023, 1023, 1023}
+	filterChroma16(c, 2, -1, c, 3, 1, 1, &e)
+	if c[2] > 1023 || c[3] > 1023 {
+		t.Fatal("chroma clipping")
+	}
+	e.alphaY = 1
+	p = []uint16{100, 100, 100, 100, 100}
+	q = []uint16{104, 104, 104, 104, 104}
+	filterLumaNormal16(p, 4, -1, q, 0, 1, 255, &e)
+	if p[4] != 100 || q[0] != 104 {
+		t.Fatal("luma threshold")
+	}
+}
+
 func testDeblockLuma(t *testing.T, column bool) {
 	t.Helper()
 

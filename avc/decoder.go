@@ -254,10 +254,13 @@ type Decoder struct {
 
 	curHeader SliceHeader
 
-	mc    mcScratch
-	mcTmp [16 * 16]uint8
-	mcB0  [16 * 16]uint8
-	mcB1  [16 * 16]uint8
+	mc      mcScratch
+	mcTmp   [16 * 16]uint8
+	mcB0    [16 * 16]uint8
+	mcB1    [16 * 16]uint8
+	mcTmp16 [16 * 16]uint16
+	mcB016  [16 * 16]uint16
+	mcB116  [16 * 16]uint16
 
 	sig   [64]uint8
 	cache mbCache
@@ -402,8 +405,6 @@ func (d *Decoder) refuse(s *SPS, p *PPS) error {
 	switch {
 	case s.ChromaArrayType() == 3:
 		return errUnsupportedf("chroma_format_idc %d", s.ChromaFormatIDC)
-	case s.BitDepthLumaMinus8 != 0 || s.BitDepthChromaMinus8 != 0:
-		return errUnsupportedf("bit depth %d/%d", s.BitDepthY(), s.BitDepthC())
 	case s.SeparateColourPlane:
 		return errUnsupportedf("separate_colour_plane_flag")
 	case s.QpprimeYZeroTransformBypass:

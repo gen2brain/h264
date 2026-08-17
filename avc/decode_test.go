@@ -18,6 +18,30 @@ import (
 func planarYUV(p *Picture) []byte {
 	out := make([]byte, 0, p.CropW*p.CropH*3/2)
 
+	if p.Y16 != nil {
+		for y := range p.CropH {
+			row := p.Y16[(p.CropY+y)*p.StrideY+p.CropX:]
+			out = appendPlane16(out, row[:p.CropW])
+		}
+
+		if p.WidthC == 0 {
+			return out
+		}
+
+		sx, sy := p.Width/p.WidthC, p.Height/p.HeightC
+		cw, ch := p.CropW/sx, p.CropH/sy
+		cx, cy := p.CropX/sx, p.CropY/sy
+
+		for _, plane := range [][]uint16{p.Cb16, p.Cr16} {
+			for y := range ch {
+				row := plane[(cy+y)*p.StrideC+cx:]
+				out = appendPlane16(out, row[:cw])
+			}
+		}
+
+		return out
+	}
+
 	for y := range p.CropH {
 		row := p.Y[(p.CropY+y)*p.StrideY+p.CropX:]
 		out = append(out, row[:p.CropW]...)
@@ -39,6 +63,36 @@ func planarYUV(p *Picture) []byte {
 	}
 
 	return out
+}
+
+func appendPlane16(out []byte, plane []uint16) []byte {
+	for _, v := range plane {
+		out = append(out, byte(v), byte(v>>8))
+	}
+
+	return out
+}
+
+func TestPlanarYUV16(t *testing.T) {
+	p := &Picture{
+		Width: 4, Height: 2,
+		CropX: 1, CropY: 0, CropW: 2, CropH: 2,
+		ChromaFormat: 1,
+		BitDepth:     10,
+		BitDepthC:    10,
+		StrideY:      4,
+		StrideC:      2,
+		WidthC:       2,
+		HeightC:      1,
+		Y16:          []uint16{1, 2, 3, 4, 5, 6, 7, 8},
+		Cb16:         []uint16{9, 10},
+		Cr16:         []uint16{11, 12},
+	}
+
+	want := []byte{2, 0, 3, 0, 6, 0, 7, 0, 9, 0, 11, 0}
+	if got := planarYUV(p); !bytes.Equal(got, want) {
+		t.Fatalf("planarYUV() = %v, want %v", got, want)
+	}
 }
 
 // rawPixFmt names the FFmpeg rawvideo format that planarYUV writes.
@@ -71,7 +125,18 @@ func planarAs(p *Picture, format string) []byte {
 		sx, sy = 1, 1
 	}
 
-	neutral := bytes.Repeat([]byte{0x80}, (p.CropW/sx)*(p.CropH/sy))
+	neutralSample := byte(0x80)
+	if p.Y16 != nil {
+		neutralSample = byte(1 << (p.BitDepthC - 1))
+	}
+
+	neutral := bytes.Repeat([]byte{neutralSample}, (p.CropW/sx)*(p.CropH/sy))
+	if p.Y16 != nil {
+		neutral = make([]byte, 0, 2*(p.CropW/sx)*(p.CropH/sy))
+		for range (p.CropW / sx) * (p.CropH / sy) {
+			neutral = append(neutral, neutralSample, byte(1<<(p.BitDepthC-9)))
+		}
+	}
 
 	return append(out, append(neutral, neutral...)...)
 }
@@ -295,7 +360,7 @@ type conformanceSuite struct {
 
 var conformanceSuites = []conformanceSuite{
 	{"JVT-AVC_V1", 109},
-	{"JVT-FR-EXT", 47},
+	{"JVT-FR-EXT", 58},
 }
 
 type conformanceVector struct {

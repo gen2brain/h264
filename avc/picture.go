@@ -129,7 +129,7 @@ func (p *Picture) geom() picGeom {
 		strideY: p.StrideY, height: p.Height,
 		strideC: p.StrideC, heightC: p.HeightC,
 		blocks: p.Width / 16 * (p.Height / 16) * 16,
-		wide:   p.Y16 != nil,
+		wide:   p.BitDepth > 8 || p.BitDepthC > 8,
 	}
 }
 

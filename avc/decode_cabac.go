@@ -601,23 +601,45 @@ func (d *Decoder) decodePCMCABAC(ca *cabac, addr int32, mb *mbInfo, qpY *int32) 
 
 	bdY, bdC := int(d.activeSPS.BitDepthY()), int(d.activeSPS.BitDepthC())
 
-	for y := range 16 {
-		row := p.Y[(py+y)*p.StrideY+px:]
+	if p.Y16 != nil {
+		for y := range 16 {
+			row := p.Y16[(py+y)*p.StrideY+px:]
 
-		for x := range 16 {
-			row[x] = uint8(ca.bits(bdY))
+			for x := range 16 {
+				row[x] = uint16(ca.bits(bdY))
+			}
+		}
+	} else {
+		for y := range 16 {
+			row := p.Y[(py+y)*p.StrideY+px:]
+
+			for x := range 16 {
+				row[x] = uint8(ca.bits(bdY))
+			}
 		}
 	}
 
 	if p.WidthC != 0 {
 		cx, cy := d.chromaOrigin(d.lay)
 
-		for _, plane := range [][]uint8{p.Cb, p.Cr} {
-			for y := range d.mbHeightC {
-				row := plane[(cy+y)*p.StrideC+cx:]
+		if p.Y16 != nil {
+			for _, plane := range [][]uint16{p.Cb16, p.Cr16} {
+				for y := range d.mbHeightC {
+					row := plane[(cy+y)*p.StrideC+cx:]
 
-				for x := range d.mbWidthC {
-					row[x] = uint8(ca.bits(bdC))
+					for x := range d.mbWidthC {
+						row[x] = uint16(ca.bits(bdC))
+					}
+				}
+			}
+		} else {
+			for _, plane := range [][]uint8{p.Cb, p.Cr} {
+				for y := range d.mbHeightC {
+					row := plane[(cy+y)*p.StrideC+cx:]
+
+					for x := range d.mbWidthC {
+						row[x] = uint8(ca.bits(bdC))
+					}
 				}
 			}
 		}

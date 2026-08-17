@@ -24,10 +24,13 @@ func tap6(a, b, c, d, e, f int32) int32 {
 // mcScratch is the padded block and the two-dimensional intermediate of
 // 8.4.2.2.1. The decoder owns it so that neither escapes into a kernel call.
 type mcScratch struct {
-	pad   [21 * 21]uint8
-	cpad  [17 * 17]uint8
-	inter [21 * 16]int16
-	part  [16 * 16]uint8
+	pad    [21 * 21]uint8
+	cpad   [17 * 17]uint8
+	inter  [21 * 16]int16
+	part   [16 * 16]uint8
+	pad16  [21 * 21]uint16
+	cpad16 [17 * 17]uint16
+	part16 [16 * 16]uint16
 }
 
 // emulate is the sample repetition of 8.4.2.2.1.
@@ -116,6 +119,38 @@ func predLuma(sc *mcScratch, dst []uint8, off, stride int, ref []uint8, refStrid
 		}
 
 		mcDiag(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
+	}
+}
+
+func predLumaWide(sc *mcScratch, dst []uint16, off, stride int, ref []uint16, refStride, picW, picH,
+	x, y, fx, fy, w, h int, maxVal int32,
+) {
+	var lx, rx, ly, ry int
+	if fx != 0 {
+		lx, rx = 2, 3
+	}
+	if fy != 0 {
+		ly, ry = 2, 3
+	}
+
+	src, srcOff, srcStride := ref, y*refStride+x, refStride
+	if !mcInterior(x-lx, y-ly, w+lx+rx, h+ly+ry, picW, picH) {
+		bw := w + lx + rx
+		emulate(sc.pad16[:], bw, ref, refStride, picW, picH, x-lx, y-ly, bw, h+ly+ry)
+		src, srcOff, srcStride = sc.pad16[:], ly*bw+lx, bw
+	}
+
+	switch {
+	case fx == 0 && fy == 0:
+		mcCopy(dst, off, stride, src, srcOff, srcStride, w, h)
+	case fy == 0:
+		mcTapHWide(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fx), maxVal)
+	case fx == 0:
+		mcTapVWide(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fy), maxVal)
+	case fx == 2 || fy == 2:
+		mcTapHVWide(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
+	default:
+		mcDiagWide(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
 	}
 }
 
@@ -280,11 +315,84 @@ func mcTapHV(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h,
 	}
 }
 
+func mcTapHWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, w, h, avg int, maxVal int32) {
+	for j := range h {
+		for i := range w {
+			k := srcOff + j*srcStride + i
+			v := clip1((tap6(int32(src[k-2]), int32(src[k-1]), int32(src[k]), int32(src[k+1]), int32(src[k+2]), int32(src[k+3]))+16)>>5, maxVal)
+			if avg >= 0 {
+				v = (v + int32(src[k+avg]) + 1) >> 1
+			}
+			dst[off+j*stride+i] = uint16(v)
+		}
+	}
+}
+
+func mcTapVWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, w, h, avg int, maxVal int32) {
+	for j := range h {
+		for i := range w {
+			k := srcOff + j*srcStride + i
+			v := clip1((tap6(int32(src[k-2*srcStride]), int32(src[k-srcStride]), int32(src[k]), int32(src[k+srcStride]), int32(src[k+2*srcStride]), int32(src[k+3*srcStride]))+16)>>5, maxVal)
+			if avg >= 0 {
+				v = (v + int32(src[k+avg*srcStride]) + 1) >> 1
+			}
+			dst[off+j*stride+i] = uint16(v)
+		}
+	}
+}
+
+func mcDiagWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, w, h, fx, fy int, maxVal int32) {
+	dx, dy := fx>>1, fy>>1
+	for j := range h {
+		for i := range w {
+			k := srcOff + (j+dy)*srcStride + i
+			m := srcOff + j*srcStride + dx + i
+			h := clip1((tap6(int32(src[k-2]), int32(src[k-1]), int32(src[k]), int32(src[k+1]), int32(src[k+2]), int32(src[k+3]))+16)>>5, maxVal)
+			v := clip1((tap6(int32(src[m-2*srcStride]), int32(src[m-srcStride]), int32(src[m]), int32(src[m+srcStride]), int32(src[m+2*srcStride]), int32(src[m+3*srcStride]))+16)>>5, maxVal)
+			dst[off+j*stride+i] = uint16((h + v + 1) >> 1)
+		}
+	}
+}
+
+func mcTapHVWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, w, h, fx, fy int, maxVal int32) {
+	var inter [21 * 16]int32
+	for j := range h + 5 {
+		for i := range w {
+			k := srcOff + (j-2)*srcStride + i
+			inter[j*w+i] = tap6(int32(src[k-2]), int32(src[k-1]), int32(src[k]), int32(src[k+1]), int32(src[k+2]), int32(src[k+3]))
+		}
+	}
+	for j := range h {
+		for i := range w {
+			k := j*w + i
+			mid := clip1((tap6(inter[k], inter[k+w], inter[k+2*w], inter[k+3*w], inter[k+4*w], inter[k+5*w])+512)>>10, maxVal)
+			v := mid
+			if fx == 2 && fy != 2 {
+				v = (clip1((inter[(j+2+(fy>>1))*w+i]+16)>>5, maxVal) + mid + 1) >> 1
+			} else if fx != 2 {
+				m := srcOff + j*srcStride + (fx >> 1) + i
+				ver := clip1((tap6(int32(src[m-2*srcStride]), int32(src[m-srcStride]), int32(src[m]), int32(src[m+srcStride]), int32(src[m+2*srcStride]), int32(src[m+3*srcStride]))+16)>>5, maxVal)
+				v = (ver + mid + 1) >> 1
+			}
+			dst[off+j*stride+i] = uint16(v)
+		}
+	}
+}
+
 // mcPart is everything 8.4.2.2 needs about the source. It is passed by pointer
 // because the argument list otherwise runs past the registers Go has for it,
 // and these are the two most called functions in the decoder.
 type mcPart struct {
 	src        []uint8
+	refStride  int
+	picW, picH int
+	x, y       int
+	fx, fy     int
+	w, h       int
+}
+
+type mcPart16 struct {
+	src        []uint16
 	refStride  int
 	picW, picH int
 	x, y       int
@@ -347,6 +455,34 @@ func predChroma(sc *mcScratch, dst []uint8, off, stride int, p *mcPart) {
 	}
 }
 
+func predChromaWide(sc *mcScratch, dst []uint16, off, stride int, p *mcPart16) {
+	ref, refStride, picW, picH := p.src, p.refStride, p.picW, p.picH
+	x, y, fx, fy, w, h := p.x, p.y, p.fx, p.fy, p.w, p.h
+	rx, ry := 0, 0
+	if fx != 0 {
+		rx = 1
+	}
+	if fy != 0 {
+		ry = 1
+	}
+	src, srcOff, srcStride := ref, y*refStride+x, refStride
+	if !mcInterior(x, y, w+rx, h+ry, picW, picH) {
+		bw := w + rx
+		emulate(sc.cpad16[:], bw, ref, refStride, picW, picH, x, y, bw, h+ry)
+		src, srcOff, srcStride = sc.cpad16[:], 0, bw
+	}
+	switch {
+	case fx == 0 && fy == 0:
+		mcCopy(dst, off, stride, src, srcOff, srcStride, w, h)
+	case fy == 0:
+		mcLinearWide(dst, off, stride, src, srcOff, srcStride, 1, w, h, fx)
+	case fx == 0:
+		mcLinearWide(dst, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
+	default:
+		mcChromaWide(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy)
+	}
+}
+
 // mcLinear is 8.4.2.2.2 where one fraction is zero, step selecting the axis.
 func mcLinear(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, step, w, h, f int) {
 	a0, a1 := int32(8-f), int32(f)
@@ -378,6 +514,25 @@ func mcChroma(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h
 		for i := range w {
 			row[i] = uint8((a0*int32(src[s0+i]) + a1*int32(src[s0+i+1]) +
 				a2*int32(src[s1+i]) + a3*int32(src[s1+i+1]) + 32) >> 6)
+		}
+	}
+}
+
+func mcLinearWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, step, w, h, f int) {
+	for j := range h {
+		for i := range w {
+			k := srcOff + j*srcStride + i
+			dst[off+j*stride+i] = uint16(((8-f)*int(src[k]) + f*int(src[k+step]) + 4) >> 3)
+		}
+	}
+}
+
+func mcChromaWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, w, h, fx, fy int) {
+	a0, a1, a2, a3 := (8-fx)*(8-fy), fx*(8-fy), (8-fx)*fy, fx*fy
+	for j := range h {
+		for i := range w {
+			k := srcOff + j*srcStride + i
+			dst[off+j*stride+i] = uint16((a0*int(src[k]) + a1*int(src[k+1]) + a2*int(src[k+srcStride]) + a3*int(src[k+srcStride+1]) + 32) >> 6)
 		}
 	}
 }
@@ -454,6 +609,18 @@ func combine(dst []uint8, stride int, a, b *[256]uint8, w, h int, wt *biWeight) 
 		for i := range row {
 			v := (int32(ra[i])*wt.w0 + int32(rb[i])*wt.w1 + round) >> shift
 			row[i] = uint8(clip1(v+offset, wt.maxVal))
+		}
+	}
+}
+
+func combineWide(dst []uint16, stride int, a, b *[256]uint16, w, h int, wt *biWeight) {
+	round := int32(1) << wt.logWD
+	offset := (wt.o0 + wt.o1 + 1) >> 1
+	shift := wt.logWD + 1
+	for j := range h {
+		for i := range w {
+			v := (int32(a[j*w+i])*wt.w0 + int32(b[j*w+i])*wt.w1 + round) >> shift
+			dst[j*stride+i] = uint16(clip1(v+offset, wt.maxVal))
 		}
 	}
 }
