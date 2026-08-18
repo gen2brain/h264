@@ -18,7 +18,6 @@ func (d *Decoder) startMB(addr int32) {
 	}
 
 	d.lay = d.layout(addr)
-
 	if d.mbaff {
 		d.curFrame.colField[addr] = d.mbs[addr].field
 	}
@@ -89,6 +88,57 @@ func (d *Decoder) lumaIntraAvailable(n *neighbors, xN, yN, curBlk int) bool {
 
 func (d *Decoder) mbIntraAvailable(a int32) bool {
 	return a != mbUnavailable && (!d.constrainedIntra || d.mbs[a].intra)
+}
+
+// leftIntra is the availability of 8.3.1.2 for the left column, one bit per
+// row of h. constrained_intra_pred can leave a macroblock pair with one intra
+// macroblock and one inter, and Table 6-4 then draws the rows of the left
+// column from both of them.
+func (d *Decoder) leftIntra(n *neighbors, h int) uint32 {
+	full := uint32(1)<<h - 1
+
+	if !d.mbaff || n.field == d.pairField(n.pa) {
+		if d.mbIntraAvailable(n.a) {
+			return full
+		}
+
+		return 0
+	}
+
+	if n.pa == mbUnavailable {
+		return 0
+	}
+
+	var avail [2]bool
+
+	for k := range avail {
+		mb := d.availableIn(n, n.addr, n.pa+int32(k))
+		avail[k] = mb != mbUnavailable && d.mbIntraAvailable(mb)
+	}
+
+	switch {
+	case avail[0] && avail[1]:
+		return full
+	case !avail[0] && !avail[1]:
+		return 0
+	}
+
+	// A frame macroblock takes alternate rows from the pair beside it, a
+	// field macroblock one half of it.
+	var bits uint32
+
+	for y := range h {
+		k := y & 1
+		if n.field {
+			k = y / (h / 2)
+		}
+
+		if avail[k] {
+			bits |= 1 << y
+		}
+	}
+
+	return bits
 }
 
 func (d *Decoder) lumaAt(n *neighbors, xN, yN int) int32 {
@@ -213,10 +263,16 @@ func (d *Decoder) chromaRun(n *neighbors, xN, yN, count, comp, w, h int, vertica
 }
 
 // lumaRefs is the reference sample derivation of 8.3.1.2 and 8.3.2.2.
-func (d *Decoder) lumaRefs(n *neighbors, bx, by, blk, size int) refSamples {
+func (d *Decoder) lumaRefs(n *neighbors, bx, by, blk, size int, left uint32) refSamples {
 	var r refSamples
 
+	// Every row of the block's left edge has to be available, and under
+	// constrained_intra_pred an MBAFF pair can supply only some of them.
 	r.haveLeft = d.lumaIntraAvailable(n, bx-1, by, blk)
+	if bx == 0 {
+		r.haveLeft = left>>by&(1<<size-1) == 1<<size-1
+	}
+
 	r.haveTop = d.lumaIntraAvailable(n, bx, by-1, blk)
 	r.haveCorner = d.lumaIntraAvailable(n, bx-1, by-1, blk)
 
@@ -281,12 +337,13 @@ func reconstruct[P pixel](d *Decoder, n *neighbors, addr int32, lay mbLayout, mb
 func reconI4x4[P pixel](d *Decoder, n *neighbors, lay mbLayout, mb *mbInfo, res *mbResidual, qpY int32, y []P) {
 	p := lay.pic
 	scale := &d.scale.l4[0][qpY%6]
+	left := d.leftIntra(n, 16)
 
 	for blk := range 16 {
 		bx, by := int(blk4x4X[blk]), int(blk4x4Y[blk])
 		x, sy := lay.x+bx, lay.y+by
 
-		r := d.lumaRefs(n, bx, by, blk, 4)
+		r := d.lumaRefs(n, bx, by, blk, 4, left)
 
 		off := sy*p.StrideY + x
 		predIntra4x4(y, off, p.StrideY, int(mb.i4Modes[blk]), &r, d.maxY)
@@ -305,12 +362,13 @@ func reconI4x4[P pixel](d *Decoder, n *neighbors, lay mbLayout, mb *mbInfo, res 
 func reconI8x8[P pixel](d *Decoder, n *neighbors, lay mbLayout, mb *mbInfo, res *mbResidual, qpY int32, y []P) {
 	p := lay.pic
 	scale := &d.scale.l8[0][qpY%6]
+	left := d.leftIntra(n, 16)
 
 	for blk8 := range 4 {
 		bx, by := int(blk8x8X[blk8]), int(blk8x8Y[blk8])
 		x, sy := lay.x+bx, lay.y+by
 
-		r := d.lumaRefs(n, bx, by, blk8*4, 8)
+		r := d.lumaRefs(n, bx, by, blk8*4, 8, left)
 
 		off := sy*p.StrideY + x
 		predIntra8x8(y, off, p.StrideY, int(mb.i4Modes[blk8*4]), &r, d.maxY)
@@ -333,7 +391,7 @@ func reconI16x16[P pixel](d *Decoder, n *neighbors, lay mbLayout, mb *mbInfo, re
 
 	var r refSamples
 
-	r.haveLeft = d.mbIntraAvailable(n.a)
+	r.haveLeft = d.leftIntra(n, 16) == 1<<16-1
 	r.haveTop = d.mbIntraAvailable(n.b)
 	r.haveCorner = d.mbIntraAvailable(n.d)
 
@@ -413,21 +471,24 @@ func reconChroma[P pixel](d *Decoder, n *neighbors, lay mbLayout, mb *mbInfo, re
 
 		var r refSamples
 
-		r.haveLeft = d.mbIntraAvailable(n.a)
-		r.haveTop = d.mbIntraAvailable(n.b)
-		r.haveCorner = d.mbIntraAvailable(n.d)
-
-		if r.haveTop {
+		// A neighbour that exists is read; whether 8.3.4 may predict from it
+		// is the separate question constrained_intra_pred asks.
+		if n.b != mbUnavailable {
 			d.chromaRun(n, 0, -1, w, comp, w, h, false, r.top[:])
 		}
 
-		if r.haveLeft {
+		if n.a != mbUnavailable {
 			d.chromaRun(n, -1, 0, h, comp, w, h, true, r.left[:])
 		}
 
-		if r.haveCorner {
+		if n.d != mbUnavailable {
 			r.corner = d.chromaAt(n, -1, -1, comp, w, h)
 		}
+
+		r.haveTop = d.mbIntraAvailable(n.b)
+		r.haveCorner = d.mbIntraAvailable(n.d)
+		r.leftBits = d.leftIntra(n, h)
+		r.haveLeft = r.leftBits == uint32(1)<<h-1
 
 		predIntraChroma(plane, cy*p.StrideC+cx, p.StrideC, int(mb.chromaMode), &r,
 			w, h, d.chromaArrayType, d.maxC)
@@ -457,6 +518,7 @@ func reconChroma[P pixel](d *Decoder, n *neighbors, lay mbLayout, mb *mbInfo, re
 
 			idctAdd4x4(plane, y*p.StrideC+x, p.StrideC, &b, d.maxC)
 		}
+
 	}
 }
 

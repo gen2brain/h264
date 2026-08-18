@@ -64,6 +64,15 @@ type refSamples struct {
 	haveTop    bool
 	haveLeft   bool
 	haveCorner bool
+
+	// leftBits is the availability of the left column row by row, which the
+	// chroma DC of 8.3.4.1 reads per block.
+	leftBits uint32
+}
+
+// leftGroup reports the four left samples from y as available.
+func (r *refSamples) leftGroup(y int) bool {
+	return r.leftBits>>y&15 == 15
 }
 
 func predIntra4x4[P pixel](dst []P, off, stride int, mode int, r *refSamples, maxVal int32) {
@@ -211,7 +220,6 @@ func predIntra4x4[P pixel](dst []P, off, stride int, mode int, r *refSamples, ma
 			}
 		}
 	}
-
 }
 
 func filterIntra8x8(r *refSamples) refSamples {
@@ -418,7 +426,6 @@ func predIntra8x8[P pixel](dst []P, off, stride int, mode int, raw *refSamples, 
 			}
 		}
 	}
-
 }
 
 func predIntra16x16[P pixel](dst []P, off, stride int, mode int, r *refSamples, maxVal int32) {
@@ -521,19 +528,20 @@ func predIntraChroma[P pixel](dst []P, off, stride int, mode int, r *refSamples,
 				var dc int32
 
 				useBoth := (x0 == 0 && y0 == 0) || (x0 > 0 && y0 > 0)
+				left := r.leftGroup(y0)
 
 				switch {
-				case useBoth && r.haveTop && r.haveLeft:
+				case useBoth && r.haveTop && left:
 					dc = (sumT + sumL + 4) >> 3
-				case useBoth && r.haveLeft:
+				case useBoth && left:
 					dc = (sumL + 2) >> 2
 				case useBoth && r.haveTop:
 					dc = (sumT + 2) >> 2
 				case x0 > 0 && r.haveTop:
 					dc = (sumT + 2) >> 2
-				case x0 > 0 && r.haveLeft:
+				case x0 > 0 && left:
 					dc = (sumL + 2) >> 2
-				case y0 > 0 && r.haveLeft:
+				case y0 > 0 && left:
 					dc = (sumL + 2) >> 2
 				case y0 > 0 && r.haveTop:
 					dc = (sumT + 2) >> 2
