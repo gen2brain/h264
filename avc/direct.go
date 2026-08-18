@@ -6,11 +6,12 @@ const (
 	colFldToFrm
 )
 
-// colocated is the macroblock mapping of 8.4.1.2.1, Table 8-8.
+// colocated is the picture 8.4.1.2.1 reads motion from, and which of its
+// fields a frame macroblock reads.
 type colocated struct {
-	pic  *Picture
-	base int
-	mode int
+	pic    *Picture
+	base   int
+	parity int
 }
 
 func (d *Decoder) setColocated(r refPic) {
@@ -23,26 +24,85 @@ func (d *Decoder) setColocated(r refPic) {
 	}
 
 	frame := e.pic
-	half := len(frame.col) / 2
+	parity := r.parity
 
-	switch {
-	case d.fieldPic && frame.fieldCoded:
-		d.col = colocated{pic: frame, base: r.parity * half, mode: colOneToOne}
-	case d.fieldPic:
-		d.col = colocated{pic: frame, mode: colFrmToFld}
-	case frame.fieldCoded:
-		p := parTop
-		if abs32(e.field[parBot].poc-d.curPOC) < abs32(e.field[parTop].poc-d.curPOC) {
-			p = parBot
+	// A frame reads whichever field of a two-field picture its own count is
+	// nearer, and the bottom when they are equally near.
+	if !d.fieldPic && (frame.fieldCoded || frame.pairCoded) {
+		parity = parBot
+		if abs32(e.field[parTop].poc-d.curPOC) < abs32(e.field[parBot].poc-d.curPOC) {
+			parity = parTop
 		}
+	}
 
-		d.col = colocated{pic: frame, base: p * half, mode: colFldToFrm}
-	default:
-		d.col = colocated{pic: frame, mode: colOneToOne}
+	d.col = colocated{pic: frame, parity: parity}
+
+	if frame.fieldCoded {
+		d.col.base = parity * (len(frame.col) / 2)
 	}
 }
 
-func (d *Decoder) colBlock(x, y int) (mvInfo, bool) {
+// fieldMB reports a macroblock coded as a field, which is every macroblock of
+// a field picture and the pairs an MBAFF frame codes that way.
+func (d *Decoder) fieldMB(addr int32) bool {
+	return d.fieldPic || d.mbaff && d.mbs[addr].field
+}
+
+// frameRow is the luma row of the frame that row y of the current macroblock
+// holds. Two pictures of different structure are compared there.
+func (d *Decoder) frameRow(addr int32, y int) int {
+	switch {
+	case d.fieldPic:
+		return 32*int(d.mbRow) + d.bottom + 2*y
+	case !d.mbaff:
+		return 16*int(d.mbRow) + y
+	case d.mbs[addr].field:
+		return 32*(int(d.mbRow)/2) + int(addr%2) + 2*y
+	}
+
+	return 32*(int(d.mbRow)/2) + 16*int(addr%2) + y
+}
+
+// colFieldMB reports the co-located macroblock at frame row fr as one coded as
+// a field.
+func (d *Decoder) colFieldMB(fr int) bool {
+	c := &d.col
+
+	switch {
+	case c.pic.fieldCoded:
+		return true
+	case !c.pic.pairCoded:
+		return false
+	}
+
+	return c.pic.colField[2*(int32(fr/32)*int32(c.pic.colW)+d.mbCol)]
+}
+
+// colMode is vertMvScale of Table 8-8: the two pictures agree, or one of them
+// counts rows twice as fast as the other.
+func (d *Decoder) colMode(addr int32) int {
+	if d.col.pic == nil {
+		return colOneToOne
+	}
+
+	cur := d.fieldMB(addr)
+
+	col := d.colFieldMB(d.frameRow(addr, 0))
+	if cur == col {
+		return colOneToOne
+	}
+
+	if cur {
+		return colFrmToFld
+	}
+
+	return colFldToFrm
+}
+
+// colBlock is the co-located block of 8.4.1.2.1 and Table 8-8, derived by
+// taking the block to a frame row and reading whatever the other picture put
+// there.
+func (d *Decoder) colBlock(addr int32, x, y int) (mvInfo, bool) {
 	c := &d.col
 	if c.pic == nil || c.pic.col == nil {
 		return mvInfo{}, false
@@ -53,29 +113,60 @@ func (d *Decoder) colBlock(x, y int) (mvInfo, bool) {
 	}
 
 	w := int32(c.pic.colW)
-	mbx, mby := d.mbCol, d.mbRow
+	fr := d.frameRow(addr, y)
 
-	var mbAddr int32
+	var (
+		mbAddr int32
+		yM     int
+		base   = c.base
+	)
 
-	yM := y
+	switch {
+	case c.pic.fieldCoded:
+		// A field macroblock predicts from the field of the same parity; a
+		// frame macroblock from whichever field the slice chose.
+		if d.mbaff && d.mbs[addr].field {
+			base = int(addr%2) * (len(c.pic.col) / 2)
+		}
 
-	switch c.mode {
-	case colFrmToFld:
-		mbAddr = 2*w*mby + mbx + w*int32(y/8)
-		yM = 2 * y % 16
-	case colFldToFrm:
-		mbAddr = w*(mby/2) + mbx
-		yM = 8*int(mby%2) + 4*(y/8)
+		fy := fr / 2
+		mbAddr = int32(fy/16)*w + d.mbCol
+		yM = fy % 16
+	case c.pic.pairCoded:
+		pair := int32(fr/32)*w + d.mbCol
+
+		if c.pic.colField[2*pair] {
+			par := c.parity
+			if d.fieldMB(addr) {
+				par = d.curParity(addr)
+			}
+
+			mbAddr = 2*pair + int32(par)
+			yM = fr % 32 / 2
+		} else {
+			mbAddr = 2*pair + int32(fr%32/16)
+			yM = fr % 16
+		}
 	default:
-		mbAddr = mby*w + mbx
+		mbAddr = int32(fr/16)*w + d.mbCol
+		yM = fr % 16
 	}
 
-	i := c.base + int(mbAddr)*16 + int(blk4x4Idx[yM/4][x/4])
-	if i < 0 || i+1 > len(c.pic.col) {
+	i := base + int(mbAddr)*16 + int(blk4x4Idx[yM/4][x/4])
+	if i < 0 || i >= len(c.pic.col) {
 		return mvInfo{}, false
 	}
 
 	return c.pic.col[i], true
+}
+
+// curParity is the field the current macroblock belongs to.
+func (d *Decoder) curParity(addr int32) int {
+	if d.fieldPic {
+		return d.bottom
+	}
+
+	return int(addr % 2)
 }
 
 // spatialDirectBase is the macroblock-level part of 8.4.1.2.2.
@@ -115,7 +206,7 @@ func (d *Decoder) colZero(addr int32, x, y int) bool {
 		return false
 	}
 
-	c, ok := d.colBlock(x, y)
+	c, ok := d.colBlock(addr, x, y)
 	if !ok {
 		return false
 	}
@@ -188,7 +279,7 @@ func (d *Decoder) directTemporal(addr int32, x, y, w, h int) {
 func (d *Decoder) temporalAt(addr int32, x, y int) mvInfo {
 	m := mvInfo{refIdx: [2]int8{0, 0}}
 
-	c, ok := d.colBlock(x, y)
+	c, ok := d.colBlock(addr, x, y)
 	if !ok {
 		m.ref[0] = d.refIdent(0, 0)
 		m.ref[1] = d.refIdent(0, 1)
@@ -210,14 +301,14 @@ func (d *Decoder) temporalAt(addr int32, x, y int) mvInfo {
 
 	mvCol := c.mv[l]
 
-	switch d.col.mode {
+	switch d.colMode(addr) {
 	case colFrmToFld:
 		mvCol[1] /= 2
 	case colFldToFrm:
 		mvCol[1] *= 2
 	}
 
-	m.refIdx[0] = d.listIndexOf(0, c.ref[l])
+	m.refIdx[0] = d.listIndexOf(addr, 0, c.ref[l])
 	if m.refIdx[0] < 0 {
 		m.refIdx[0] = 0
 	}
@@ -233,7 +324,16 @@ func (d *Decoder) temporalAt(addr int32, x, y int) mvInfo {
 		return m
 	}
 
-	dsf, ok := distScaleFactor(d.curPOC, d.refPOC(m.refIdx[0], 0), d.refPOC(0, 1))
+	curPOC := d.curPOC
+	colPOC := d.refPOC(0, 1)
+	if d.mbaff && d.mbs[addr].field {
+		if d.mbParity == parBot {
+			curPOC = d.pocBot
+		} else {
+			curPOC = d.pocTop
+		}
+	}
+	dsf, ok := distScaleFactor(curPOC, d.refPOC(m.refIdx[0], 0), colPOC)
 	if !ok {
 		m.mv[0] = mvCol
 
@@ -251,8 +351,15 @@ func (d *Decoder) temporalAt(addr int32, x, y int) mvInfo {
 }
 
 // listIndexOf is MapColToList0 of 8.4.1.2.3.
-func (d *Decoder) listIndexOf(list int, ref int32) int8 {
+func (d *Decoder) listIndexOf(addr int32, list int, ref int32) int8 {
 	frame := identFrame(ref)
+
+	// The parity a Frm_To_Fld entry must match is the current field's: the
+	// picture's for a field picture, the macroblock's for a field pair.
+	parity := d.bottom
+	if d.mbaff {
+		parity = d.mbParity
+	}
 
 	var tmp refPic
 
@@ -262,9 +369,9 @@ func (d *Decoder) listIndexOf(list int, ref int32) int8 {
 			continue
 		}
 
-		switch d.col.mode {
+		switch d.colMode(addr) {
 		case colFrmToFld:
-			if e.frame.id == frame && e.parity == d.bottom {
+			if e.frame.id == frame && e.parity == parity {
 				return int8(i)
 			}
 		case colFldToFrm:

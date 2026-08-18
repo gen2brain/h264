@@ -12,6 +12,7 @@ d6eceec472efb2e62e99b414b83a4132  crop_66x50.264
 48ff0be1983baca062ad598be8a84ad1  deblock_a6b6.264
 9745d8490002e8049dfbc854398adf74  deblock_am6bm6.264
 9745d8490002e8049dfbc854398adf74  deblock_off.264
+5e6562bc6e1e2e94ba5d2a96ac398be6  deep_10bit.264
 108da9c65aef22066fd3250b172923bb  gray.264
 f6dc87925f99d3351c7cdb243264aafd  gray_cavlc.264
 41206980b2c8fe74399f97763b252a07  gray_inter.264
@@ -40,6 +41,7 @@ cf6b28eb0d7ed9bed178d1a6252fd577  intra_constrained.264
 1e29beb28233de89cc55fd1f1d31c28d  mbaff_bands_deblock.264
 ecbc21ba6d1d5be41b8fc28834e0b850  mbaff_bands_i.264
 9c7fded21e363202d8a92771613772c4  mbaff_bands_p.264
+eff44785570aa33cb2f75408685ced93  mbaff_direct.264
 49c3500c4f5aabd1711d88f547ed2257  mbaff_field_8x8.264
 892bd07e1284e4301a1f0161d7fc882d  mbaff_field_i.264
 b2f84c41e351ceedbde22d69dce300b1  mbaff_field_p.264
@@ -56,5 +58,4 @@ f3cf536d0ee149eb5ed2bb40034672fb  p_multiref.264
 8a89b3feb46115446ce2aeacf4149c6c  p_weighted.264
 c42f9f3101af0eefc737c2fc214bd0b6  realworld_320x240.264
 40fc51e3a544f8e63bb2afbc6b41d9af  realworld_720p.264
-5e6562bc6e1e2e94ba5d2a96ac398be6  deep_10bit.264
 f9f7da3a07038862533363933a9b8fcb  slices4.264

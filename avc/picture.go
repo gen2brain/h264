@@ -24,13 +24,15 @@ type Picture struct {
 	StrideY, StrideC int
 	WidthC, HeightC  int
 
-	col  []mvInfo
-	colW int
+	col      []mvInfo
+	colW     int
+	colField []bool
 
 	fieldCoded bool
 
-	// fieldPairs records that some pair of this picture was coded as fields.
-	fieldPairs bool
+	// pairCoded records that this picture addressed its macroblocks in pairs,
+	// which is where its motion field has to be read from.
+	pairCoded bool
 
 	fields [2]*Picture
 
@@ -70,6 +72,7 @@ func (p *Picture) field(bottom int) *Picture {
 
 	half := len(p.col) / 2
 	f.col = p.col[bottom*half:][:half]
+	f.colField = p.colField[bottom*len(p.colField)/2:][:len(p.colField)/2]
 
 	p.fields[bottom] = f
 
@@ -103,7 +106,8 @@ func (p *Picture) release() {
 	b := picBufs{
 		y: p.Y, cb: p.Cb, cr: p.Cr,
 		y16: p.Y16, cb16: p.Cb16, cr16: p.Cr16,
-		col: p.col,
+		col:      p.col,
+		colField: p.colField,
 	}
 
 	pool := p.pool
@@ -112,6 +116,7 @@ func (p *Picture) release() {
 	p.Y, p.Cb, p.Cr = nil, nil, nil
 	p.Y16, p.Cb16, p.Cr16 = nil, nil, nil
 	p.col = nil
+	p.colField = nil
 	p.fields = [2]*Picture{}
 
 	pool.put(p.geom(), b)
@@ -137,6 +142,7 @@ type picBufs struct {
 	y, cb, cr       []uint8
 	y16, cb16, cr16 []uint16
 	col             []mvInfo
+	colField        []bool
 }
 
 type picPool struct {
@@ -169,24 +175,27 @@ func (p *picPool) get(g picGeom) picBufs {
 		clear(b.cb16)
 		clear(b.cr16)
 		clear(b.col)
+		clear(b.colField)
 
 		return b
 	}
 
 	if g.wide {
 		return picBufs{
-			y16:  make([]uint16, g.strideY*g.height),
-			cb16: make([]uint16, g.strideC*g.heightC),
-			cr16: make([]uint16, g.strideC*g.heightC),
-			col:  make([]mvInfo, g.blocks),
+			y16:      make([]uint16, g.strideY*g.height),
+			cb16:     make([]uint16, g.strideC*g.heightC),
+			cr16:     make([]uint16, g.strideC*g.heightC),
+			col:      make([]mvInfo, g.blocks),
+			colField: make([]bool, g.blocks/16),
 		}
 	}
 
 	return picBufs{
-		y:   make([]uint8, g.strideY*g.height),
-		cb:  make([]uint8, g.strideC*g.heightC),
-		cr:  make([]uint8, g.strideC*g.heightC),
-		col: make([]mvInfo, g.blocks),
+		y:        make([]uint8, g.strideY*g.height),
+		cb:       make([]uint8, g.strideC*g.heightC),
+		cr:       make([]uint8, g.strideC*g.heightC),
+		col:      make([]mvInfo, g.blocks),
+		colField: make([]bool, g.blocks/16),
 	}
 }
 
@@ -229,7 +238,7 @@ func (d *Decoder) newPicture(s *SPS) *Picture {
 
 	p.Y, p.Cb, p.Cr = b.y, b.cb, b.cr
 	p.Y16, p.Cb16, p.Cr16 = b.y16, b.cb16, b.cr16
-	p.col, p.colW = b.col, w/16
+	p.col, p.colW, p.colField = b.col, w/16, b.colField
 
 	return p
 }

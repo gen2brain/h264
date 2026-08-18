@@ -19,12 +19,22 @@ func (d *Decoder) startMB(addr int32) {
 
 	d.lay = d.layout(addr)
 
-	d.mbCol, d.mbRow = d.mbPos[addr].col, d.mbPos[addr].row
+	if d.mbaff {
+		d.curFrame.colField[addr] = d.mbs[addr].field
+	}
 
 	d.mbParity = 0
+
 	if d.mbaff {
 		d.mbParity = int(addr % 2)
+
+		p := d.mbPos[addr/2]
+		d.mbCol, d.mbRow = p.col, 2*p.row+addr%2
+
+		return
 	}
+
+	d.mbCol, d.mbRow = d.mbPos[addr].col, d.mbPos[addr].row
 }
 
 func (d *Decoder) layout(addr int32) mbLayout {

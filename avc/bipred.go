@@ -302,12 +302,20 @@ func (d *Decoder) deriveImplicit(r0, r1 int8) int32 {
 		return 32
 	}
 
+	curPOC := d.curPOC
+	if d.mbaff && d.curField {
+		curPOC = d.pocTop
+		if d.mbParity == parBot {
+			curPOC = d.pocBot
+		}
+	}
+
 	td := clip3(-128, 127, b.poc-a.poc)
 	if td == 0 {
 		return 32
 	}
 
-	tb := clip3(-128, 127, d.curPOC-a.poc)
+	tb := clip3(-128, 127, curPOC-a.poc)
 	tx := (16384 + abs32(td)/2) / td
 	dsf := clip3(-1024, 1023, (tb*tx+32)>>6)
 

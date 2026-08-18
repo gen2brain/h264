@@ -46,10 +46,9 @@ is not.
 [ErrInvalid] means the bitstream is malformed. [ErrUnsupported] means it is
 valid and declares a coding tool this decoder does not implement, which is
 refused rather than decoded into a picture that merely looks plausible. Those
-tools are 4:4:4 sampling, bit depths above 8, the lossless transform bypass,
-separate colour planes, SI and SP slices, slice groups, data partitioning, the
-multiview and scalable extensions, and direct prediction from a picture coded
-with field macroblock pairs.
+tools are 4:4:4 sampling, the lossless transform bypass, separate colour
+planes, SI and SP slices, slice groups, data partitioning, and the multiview
+and scalable extensions.
 
 # Limits
 
@@ -507,9 +506,6 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 
 			d.setColocated(d.list1[0])
 
-			if d.col.pic != nil && d.col.pic.fieldPairs {
-				return errUnsupportedf("direct prediction from field macroblock pairs")
-			}
 			d.direct8x8 = sps.Direct8x8Inference
 			d.directSpatialMV = h.DirectSpatialMvPred
 			d.bipredIDC = pps.WeightedBipredIDC
@@ -567,10 +563,6 @@ func sliceTypeName(t SliceType) string {
 func (d *Decoder) useFieldMB(field bool) {
 	d.curField = field
 
-	if field && d.mbaff && d.curFrame != nil {
-		d.curFrame.fieldPairs = true
-	}
-
 	if d.fieldPic || field {
 		d.scan4x4, d.scan8x8, d.mbField, d.mvLimit = &zigzag4x4Field, &zigzag8x8Field, 1, 2
 
@@ -601,6 +593,7 @@ func (d *Decoder) startPicture(s *SPS, h *SliceHeader, idr bool, refIDC uint8) {
 	}
 
 	d.mbaff = h.MbaffFrame(s)
+	d.curFrame.pairCoded = d.mbaff
 	d.useFieldMB(false)
 
 	d.mbHeight = d.frameMbHeight
