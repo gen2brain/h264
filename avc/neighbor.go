@@ -45,7 +45,6 @@ type mbCache struct {
 	check func(*Decoder, int32)
 }
 
-
 func cacheIndex(x, y int) int {
 	return (y+1)*8 + x + 1
 }
