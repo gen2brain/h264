@@ -669,7 +669,11 @@ func compareStream(t *testing.T, path string, uncovered map[string]int) (int, in
 
 			ppsByID[p.ID] = p
 			got, kind = ppsFields(p, spsByID[p.SPSID]), "Picture Parameter Set"
-		case nal.Type == NALSlice || nal.Type == NALSliceIDR || nal.Type == NALAuxSlice:
+		case nal.Type == NALAuxSlice:
+			// An auxiliary coded picture carries its own sequence parameters
+			// in the extension of 7.3.2.1.2, which this decoder does not read.
+			return compared, i, fmt.Errorf("auxiliary coded picture")
+		case nal.Type == NALSlice || nal.Type == NALSliceIDR:
 			p := ppsByID[peekSlicePPSID(nal.RBSP)]
 			if p == nil {
 				return compared, i, fmt.Errorf("slice names an unknown picture parameter set")
