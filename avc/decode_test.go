@@ -327,12 +327,18 @@ func TestDecodeIntraCAVLC(t *testing.T) {
 	}
 }
 
-// knownWrong holds the streams that decode without erroring and do not match.
-// docs/STATUS.md says what is understood about each.
-var knownWrong = map[string]bool{}
+// knownWrong holds the streams that decode without erroring and do not match
+// FFmpeg's reconstruction. All three reproduce the ITU reference MD5 exactly,
+// which TestConformance checks and which is the stronger oracle;
+// docs/STATUS.md says what is understood about them.
+var knownWrong = map[string]bool{
+	"CVSE2_Sony_B.jsv":     true,
+	"CVSE3_Sony_H.jsv":     true,
+	"CVSEFDFT3_Sony_E.jsv": true,
+}
 
 const (
-	intraBaseline       = 192
+	intraBaseline       = 340
 	intraErrorAllowance = 0
 )
 
@@ -359,8 +365,8 @@ type conformanceSuite struct {
 }
 
 var conformanceSuites = []conformanceSuite{
-	{"JVT-AVC_V1", 109},
-	{"JVT-FR-EXT", 58},
+	{"JVT-AVC_V1", 130},
+	{"JVT-FR-EXT", 69},
 }
 
 type conformanceVector struct {
@@ -397,6 +403,8 @@ func runConformance(t *testing.T, s conformanceSuite, roots []string) {
 		switch {
 		case errors.Is(err, ErrUnsupported):
 			refused++
+			errs[err.Error()]++
+			failing = append(failing, v.Name+" (refused)")
 		case err != nil:
 			broken++
 
