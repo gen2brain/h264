@@ -25,12 +25,25 @@ func buildVLC(lens, codes []uint8, values []uint8, maxBits int) vlcTable {
 }
 
 func (t *vlcTable) read(c *getBits) (value int, ok bool) {
-	e := t.lut[c.peek(t.bits)]
+	// The lookup and the consumption share one check on what the reader holds;
+	// peek and skip would each make their own, once per symbol of 9.2.
+	if t.bits > c.bitsLeft {
+		c.refill(t.bits)
+	}
+
+	e := t.lut[c.state>>(64-uint(t.bits))]
 	if e == 0 {
 		return 0, false
 	}
 
-	c.skip(int(e & 31))
+	n := int(e & 31)
+
+	c.state <<= uint(n)
+	c.bitsLeft -= n
+
+	if c.bitsLeft < 0 {
+		c.err = true
+	}
 
 	return int(e >> 5), true
 }
