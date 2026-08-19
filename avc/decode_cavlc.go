@@ -164,19 +164,7 @@ func (d *Decoder) coeffToken(c *getBits, nC int) (totalCoeff, trailingOnes int, 
 }
 
 func levelPrefix(c *getBits) int {
-	n := 0
-
-	for c.bit() == 0 {
-		n++
-
-		if n > 32 {
-			c.err = true
-
-			return 0
-		}
-	}
-
-	return n
+	return c.zeros(32)
 }
 
 // residualBlockCAVLC is 9.2.

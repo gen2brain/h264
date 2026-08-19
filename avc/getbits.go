@@ -74,6 +74,54 @@ func (c *getBits) bits(n int) uint32 {
 	return uint32(state >> (64 - n))
 }
 
+// zeros counts the leading zero bits, consumes them and the one that ends the
+// run, and reports how many there were. It is the prefix of both 9.2.2.1 and
+// ue(v), and the word the reader already holds gives it a bit at a time no
+// faster than sixty-four at a time.
+func (c *getBits) zeros(limit int) int {
+	n := 0
+
+	for {
+		if c.bitsLeft <= 0 {
+			c.refill(32)
+
+			if c.bitsLeft <= 0 {
+				c.err = true
+
+				return 0
+			}
+		}
+
+		z := bits.LeadingZeros64(c.state)
+
+		if z >= c.bitsLeft {
+			n += c.bitsLeft
+			c.state, c.bitsLeft = 0, 0
+
+			if n > limit {
+				c.err = true
+
+				return 0
+			}
+
+			continue
+		}
+
+		n += z
+
+		if n > limit {
+			c.err = true
+
+			return 0
+		}
+
+		c.state <<= uint(z) + 1
+		c.bitsLeft -= z + 1
+
+		return n
+	}
+}
+
 func (c *getBits) peek(n int) uint32 {
 	if n == 0 {
 		return 0
@@ -96,18 +144,7 @@ func (c *getBits) skip(n int) {
 }
 
 func (c *getBits) ue() uint32 {
-	n := 0
-
-	for c.bit() == 0 {
-		n++
-
-		if n > 31 {
-			c.err = true
-
-			return 0
-		}
-	}
-
+	n := c.zeros(31)
 	if n == 0 {
 		return 0
 	}
