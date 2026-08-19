@@ -427,6 +427,8 @@ func (d *Decoder) decodeSliceDataCAVLC(nal NALUnit, h *SliceHeader) error {
 				d.mbs[addr].skipped = true
 
 				addr++
+
+				d.filterRow(addr)
 			}
 
 			prevSkipped = run > 0
@@ -461,6 +463,10 @@ func (d *Decoder) decodeSliceDataCAVLC(nal NALUnit, h *SliceHeader) error {
 
 		addr++
 		prevSkipped = false
+
+		if !d.mbaff || addr%2 == 0 {
+			d.filterRow(addr)
+		}
 
 		if !c.moreRBSPData() {
 			return nil

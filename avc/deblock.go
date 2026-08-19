@@ -404,13 +404,23 @@ func filterLumaLine(ps []uint8, pOff, pStep int, qs []uint8, qOff, qStep int,
 }
 
 func (d *Decoder) deblockPicture(slices []sliceParams) {
+	d.deblockRange(slices, 0, d.mbWidth*d.mbHeight)
+}
+
+// deblockRange filters the macroblocks of [first, end).
+func (d *Decoder) deblockRange(slices []sliceParams, first, end int32) {
 	if d.cur.Y16 != nil {
-		d.deblockPicture16(slices)
+		for addr := first; addr < end; addr++ {
+			sp := &slices[d.mbs[addr].sliceID]
+			if sp.disableIDC != 1 {
+				d.deblockMB16(addr, sp)
+			}
+		}
 
 		return
 	}
 
-	for addr := range d.mbWidth * d.mbHeight {
+	for addr := first; addr < end; addr++ {
 		sp := &slices[d.mbs[addr].sliceID]
 		if sp.disableIDC == 1 {
 			continue
@@ -529,15 +539,6 @@ func filterChromaEdge16(pix []uint16, off, pStep, step int, bs *[4]int32, e *edg
 				filterChroma16(pix, o+pStep, pStep, pix, o, -pStep, bS, e)
 				o += step
 			}
-		}
-	}
-}
-
-func (d *Decoder) deblockPicture16(slices []sliceParams) {
-	for addr := range d.mbWidth * d.mbHeight {
-		sp := &slices[d.mbs[addr].sliceID]
-		if sp.disableIDC != 1 {
-			d.deblockMB16(addr, sp)
 		}
 	}
 }

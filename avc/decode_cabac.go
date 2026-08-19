@@ -156,6 +156,8 @@ func (d *Decoder) decodeSliceDataCABAC(nal NALUnit, h *SliceHeader) error {
 		prevSkipped = skipped
 
 		if !d.mbaff || addr%2 == 1 {
+			d.filterRow(addr + 1)
+
 			if ca.terminate() != 0 {
 				return nil
 			}

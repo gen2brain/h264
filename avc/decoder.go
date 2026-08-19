@@ -171,6 +171,11 @@ type Decoder struct {
 	// allocate. Zero selects 2^25.
 	SizeLimit int
 
+	// Threads bounds the pictures that may decode at once. Zero means
+	// GOMAXPROCS and one decodes serially. It is read when a picture starts,
+	// so changing it mid-stream takes effect at the next one.
+	Threads int
+
 	noDeblock bool
 
 	*stream
@@ -305,6 +310,12 @@ type frameDecoder struct {
 	jobs        []sliceJob
 	ranJobs     int
 	deferSlices bool
+
+	filtered   int32
+	filterStep int32
+
+	badRef  bool
+	waiting bool
 }
 
 // sliceJob is one slice held until its picture is complete. What it carries is
@@ -738,6 +749,80 @@ func (d *Decoder) applySlice(j *sliceJob) {
 	}
 }
 
+// filterRow runs 8.7 over the macroblock rows reconstruction has left far
+// enough behind. Filtering a macroblock rewrites its own samples, three columns
+// into the one on its left and three rows into the one above, while 8.3.1.2
+// predicts from unfiltered neighbours as far back as the corner at (-1, -1) —
+// one row and one macroblock. A whole row goes at once, because filtering a
+// macroblock at a time costs more in locality than the finer progress is worth.
+func (d *Decoder) filterRow(addr int32) {
+	end := addr - d.filterStep - 1
+
+	if end-d.filtered < d.filterStep {
+		return
+	}
+
+	d.deblockRange(d.slices, d.filtered, end)
+	d.filtered = end
+
+	d.publish()
+}
+
+// publish records the rows 8.7 has finished, which is what a later picture
+// waits on before it reads them.
+func (d *Decoder) publish() {
+	p := d.curFrame.prog
+	if p == nil {
+		return
+	}
+
+	rows := int(d.filtered/d.filterStepRow()) * 16
+	if d.mbaff {
+		rows *= 2
+	}
+
+	parity := parFrame
+	if d.fieldPic {
+		parity = d.bottom
+		rows *= 2
+	}
+
+	p.publish(parity, rows)
+}
+
+// filterStepRow is the macroblock addresses one row of the coded picture holds.
+func (d *Decoder) filterStepRow() int32 {
+	if d.mbaff {
+		return 2 * d.mbWidth
+	}
+
+	return d.mbWidth
+}
+
+// filterRest runs 8.7 over what filterRow has left, which is a picture whose
+// planes are coded apart and the last rows of every other picture.
+func (d *Decoder) filterRest() {
+	if d.separate || d.mbPlanes > 1 {
+		d.deblockPlanes()
+
+		return
+	}
+
+	if end := d.mbWidth * d.mbHeight; end > d.filtered {
+		d.deblockRange(d.slices, d.filtered, end)
+		d.filtered = end
+	}
+
+	if p := d.curFrame.prog; p != nil {
+		parity := parFrame
+		if d.fieldPic {
+			parity = d.bottom
+		}
+
+		p.publish(parity, progressDone)
+	}
+}
+
 // deblockPlanes runs 8.7 over each colour plane.
 func (d *Decoder) deblockPlanes() {
 	if d.separate {
@@ -879,7 +964,18 @@ func (d *Decoder) startPicture(s *SPS, h *SliceHeader, idr bool, refIDC uint8) {
 	}
 
 	d.planesSeen = 0
-	d.jobs, d.ranJobs = d.jobs[:0], 0
+	d.jobs, d.ranJobs, d.filtered = d.jobs[:0], 0, 0
+
+	// A step past the end of the picture keeps filterRow from ever running,
+	// which is what a picture filtered whole needs.
+	d.filterStep = d.mbWidth
+	if d.mbaff {
+		d.filterStep *= 2
+	}
+
+	if d.noDeblock || d.separate || d.mbPlanes > 1 {
+		d.filterStep = d.mbWidth * d.mbHeight
+	}
 
 	planes := 1
 	if d.separate {
@@ -942,7 +1038,7 @@ func (d *Decoder) finishPicture() error {
 	err := d.runSlices()
 
 	if err == nil && !d.noDeblock {
-		d.deblockPlanes()
+		d.filterRest()
 	}
 
 	pic := d.cur

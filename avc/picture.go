@@ -43,6 +43,10 @@ type Picture struct {
 
 	pool *picPool
 	refs int32
+
+	// prog is how much of this picture a later one may read, shared by every
+	// view of it. It is nil when nothing decodes concurrently.
+	prog *progress
 }
 
 // plane is one colour plane of a picture coded with separate_colour_plane_flag,

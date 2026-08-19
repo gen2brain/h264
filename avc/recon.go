@@ -731,6 +731,8 @@ func (d *Decoder) chromaFieldOffset(r *refPic) int16 {
 }
 
 func (d *Decoder) motionCompensate(r *refPic, x, y, w, h int, mv [2]int16, refIdx int8, list int) {
+	d.waitRef(r, y, h, mv[1])
+
 	if d.lay.pic.Y16 != nil {
 		d.motionCompensateWide(r, x, y, w, h, mv, refIdx, list)
 		return

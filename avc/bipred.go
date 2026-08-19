@@ -135,6 +135,9 @@ func (d *Decoder) predictPart8(addr int32, x, y, w, h int, m mvInfo) {
 		return
 	}
 
+	d.waitRef(r0, y, h, m.mv[0][1])
+	d.waitRef(r1, y, h, m.mv[1][1])
+
 	b0, b1 := &d.mcB0, &d.mcB1
 
 	d.predictLuma(r0, b0[:], 0, w, x, y, w, h, m.mv[0])
@@ -215,6 +218,9 @@ func (d *Decoder) predictPartWide(addr int32, x, y, w, h int, m mvInfo) {
 		d.motionCompensateWide(r, x, y, w, h, m.mv[list], m.refIdx[list], list)
 		return
 	}
+	d.waitRef(r0, y, h, m.mv[0][1])
+	d.waitRef(r1, y, h, m.mv[1][1])
+
 	b0, b1 := &d.mcB016, &d.mcB116
 	d.predictLumaWide(r0, b0[:], 0, w, x, y, w, h, m.mv[0])
 	d.predictLumaWide(r1, b1[:], 0, w, x, y, w, h, m.mv[1])
