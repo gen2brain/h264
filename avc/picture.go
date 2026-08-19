@@ -70,8 +70,10 @@ func (p *Picture) plane(id int) *Picture {
 	v.StrideY = p.StrideC
 	v.WidthC, v.HeightC = 0, 0
 
-	third := len(p.col) / 3
-	v.col = p.col[id*third:][:third]
+	if p.separate {
+		third := len(p.col) / 3
+		v.col = p.col[id*third:][:third]
+	}
 
 	p.views[id] = v
 

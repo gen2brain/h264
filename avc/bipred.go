@@ -150,6 +150,26 @@ func (d *Decoder) predictPart8(addr int32, x, y, w, h int, m mvInfo) {
 		return
 	}
 
+	var wc [2]biWeight
+
+	d.biWeightsChroma(&wc, m.refIdx[0], m.refIdx[1])
+
+	if d.chromaArrayType == 3 {
+		for comp := range 2 {
+			d.predictLuma444(r0, b0[:], w, x, y, w, h, m.mv[0], comp)
+			d.predictLuma444(r1, b1[:], w, x, y, w, h, m.mv[1], comp)
+
+			dst := cur.Cb
+			if comp == 1 {
+				dst = cur.Cr
+			}
+
+			combine(dst[py*cur.StrideC+px:], cur.StrideC, b0, b1, w, h, &wc[comp])
+		}
+
+		return
+	}
+
 	cw, ch := w>>d.subWShift, h>>d.subHShift
 	cxp, cyp := px>>d.subWShift, py>>d.subHShift
 
@@ -157,10 +177,6 @@ func (d *Decoder) predictPart8(addr int32, x, y, w, h int, m mvInfo) {
 
 	d.chromaGeom(&g0, r0, cxp, cyp, cw, ch, m.mv[0])
 	d.chromaGeom(&g1, r1, cxp, cyp, cw, ch, m.mv[1])
-
-	var wc [2]biWeight
-
-	d.biWeightsChroma(&wc, m.refIdx[0], m.refIdx[1])
 
 	for comp := range 2 {
 		g0.src, g1.src = r0.pic.Cb, r1.pic.Cb
@@ -208,13 +224,25 @@ func (d *Decoder) predictPartWide(addr int32, x, y, w, h int, m mvInfo) {
 	if cur.WidthC == 0 {
 		return
 	}
+	var wc [2]biWeight
+	d.biWeightsChroma(&wc, m.refIdx[0], m.refIdx[1])
+	if d.chromaArrayType == 3 {
+		for comp := range 2 {
+			d.predictLuma444Wide(r0, b0[:], w, x, y, w, h, m.mv[0], comp)
+			d.predictLuma444Wide(r1, b1[:], w, x, y, w, h, m.mv[1], comp)
+			dst := cur.Cb16
+			if comp == 1 {
+				dst = cur.Cr16
+			}
+			combineWide(dst[py*cur.StrideC+px:], cur.StrideC, b0, b1, w, h, &wc[comp])
+		}
+		return
+	}
 	cw, ch := w>>d.subWShift, h>>d.subHShift
 	cxp, cyp := px>>d.subWShift, py>>d.subHShift
 	var g0, g1 mcPart16
 	d.chromaGeomWide(&g0, r0, cxp, cyp, cw, ch, m.mv[0])
 	d.chromaGeomWide(&g1, r1, cxp, cyp, cw, ch, m.mv[1])
-	var wc [2]biWeight
-	d.biWeightsChroma(&wc, m.refIdx[0], m.refIdx[1])
 	for comp := range 2 {
 		g0.src, g1.src = r0.pic.Cb16, r1.pic.Cb16
 		if comp == 1 {

@@ -771,13 +771,22 @@ func (d *Decoder) chromaLine(pl mbLayout, px, py int, ql mbLayout, qx, qy, comp 
 	filterChroma(pPlane, pOff, pStep, qPlane, qOff, qStep, bS, e)
 }
 
+// edgeParamsFor is 8.7.2. Only a 4:4:4 chroma plane takes the luma filter of
+// 8.7.2.3 at the chroma quantiser; a separately coded plane is monochrome.
 func (d *Decoder) edgeParamsFor(pAddr, qAddr int32, sp *sliceParams, comp int) edgeParams {
-	off := sp.chromaOff[0]
-	if comp == 1 {
-		off = sp.chromaOff[1]
+	chroma := d.mbPlanes > 1 && d.plane > 0
+	if chroma {
+		comp = d.plane - 1
 	}
 
-	return d.filterParams(int32(d.mbs[pAddr].qpY), int32(d.mbs[qAddr].qpY), sp, off)
+	e := d.filterParams(int32(d.mbs[pAddr].qpY), int32(d.mbs[qAddr].qpY), sp, sp.chromaOff[comp])
+
+	if chroma {
+		e.alphaY, e.betaY, e.indexAY = e.alphaC, e.betaC, e.indexAC
+		e.shiftY, e.maxY = e.shiftC, e.maxC
+	}
+
+	return e
 }
 
 func (d *Decoder) deblockMB(addr int32, sp *sliceParams) {

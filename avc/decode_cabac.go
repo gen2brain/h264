@@ -1,32 +1,45 @@
 package avc
 
 const (
-	ctxMbTypeI         = 3
-	ctxMbSkipP         = 11
-	ctxMbTypeP         = 14
-	ctxMbTypePIntra    = 17
-	ctxSubMbTypeP      = 21
-	ctxMbSkipB         = 24
-	ctxMbTypeB         = 27
-	ctxMbTypeBIntra    = 32
-	ctxMbField         = 70
-	ctxSubMbTypeB      = 36
-	ctxMvdX            = 40
-	ctxMvdY            = 47
-	ctxRefIdx          = 54
-	ctxMbQpDelta       = 60
-	ctxChromaPredMode  = 64
-	ctxPrevIntraMode   = 68
-	ctxRemIntraMode    = 69
-	ctxCBPLuma         = 73
-	ctxCBPChroma       = 77
-	ctxCodedBlockFlag  = 85
-	ctxEndOfSlice      = 276
-	ctxTransform8x8    = 399
-	ctxCodedBlockFlag8 = 1012
+	ctxMbTypeI        = 3
+	ctxMbSkipP        = 11
+	ctxMbTypeP        = 14
+	ctxMbTypePIntra   = 17
+	ctxSubMbTypeP     = 21
+	ctxMbSkipB        = 24
+	ctxMbTypeB        = 27
+	ctxMbTypeBIntra   = 32
+	ctxMbField        = 70
+	ctxSubMbTypeB     = 36
+	ctxMvdX           = 40
+	ctxMvdY           = 47
+	ctxRefIdx         = 54
+	ctxMbQpDelta      = 60
+	ctxChromaPredMode = 64
+	ctxPrevIntraMode  = 68
+	ctxRemIntraMode   = 69
+	ctxCBPLuma        = 73
+	ctxCBPChroma      = 77
+	ctxEndOfSlice     = 276
+	ctxTransform8x8   = 399
 )
 
-var cbfBlockCatOffset = [6]int{0, 4, 8, 12, 16, 0}
+// cbfCtxBase is Table 9-34's ctxIdxOffset plus Table 9-40's block category
+// offset, for each of the fourteen categories of Table 9-42.
+var cbfCtxBase = [14]int{
+	85, 89, 93, 97, 101,
+	1012,
+	460, 464, 468, 1016,
+	472, 476, 480, 1020,
+}
+
+// planeBlockCat is Table 9-42 read by colour plane: the DC, the Intra_16x16 AC,
+// the 4x4 and the 8x8 category of each of the three planes.
+var planeBlockCat = [3][4]int{
+	{0, 1, 2, 5},
+	{6, 7, 8, 9},
+	{10, 11, 12, 13},
+}
 
 func (d *Decoder) decodeSliceDataCABAC(nal NALUnit, h *SliceHeader) error {
 	c := &d.cb
@@ -63,6 +76,10 @@ func (d *Decoder) decodeSliceDataCABAC(nal NALUnit, h *SliceHeader) error {
 	total := d.mbWidth * d.mbHeight
 
 	var res mbResidual
+
+	if d.mbPlanes > 1 {
+		res.ext = new([2]planeResidual)
+	}
 
 	d.prevQpDelta = false
 
@@ -349,7 +366,7 @@ func (d *Decoder) decodeIntraTypeCABAC(ca *cabac, addr int32, mb *mbInfo, n *nei
 
 	mb.i16Mode = uint8(p1*2 + p0)
 
-	if d.chromaArrayType != 0 {
+	if d.chromaArrayType == 1 || d.chromaArrayType == 2 {
 		mb.cbpChroma = uint8(cbpChroma)
 	}
 
@@ -655,7 +672,7 @@ func (d *Decoder) decodePCMCABAC(ca *cabac, addr int32, mb *mbInfo, qpY *int32) 
 	mb.cbpLuma = 15
 	d.prevQpDelta = false
 
-	if p.WidthC != 0 {
+	if d.chromaArrayType == 1 || d.chromaArrayType == 2 {
 		mb.cbpChroma = 2
 	}
 
@@ -970,19 +987,46 @@ func (d *Decoder) cbfCond(a int32, curIntra bool, get func(*mbInfo) bool) int {
 	return 0
 }
 
-func (d *Decoder) cbfIncLuma(n *neighbors, addr int32, mb *mbInfo, x, y int) int {
+func (d *Decoder) cbfIncLuma(n *neighbors, mb *mbInfo, x, y, comp int) int {
 	get := func(xN, yN int) int {
 		a, blk := d.lumaBlockNeighbor(n, xN, yN)
+
+		i := comp*16 + int(blk)
+
 		if a == curMb {
-			if mb.nz[blk] != 0 {
+			if mb.nz[i] != 0 {
 				return 1
 			}
 
 			return 0
 		}
 
-		return d.cbfCond(a, mb.intra, func(m *mbInfo) bool { return m.nz[blk] != 0 })
+		return d.cbfCond(a, mb.intra, func(m *mbInfo) bool { return m.nz[i] != 0 })
 	}
+
+	return get(x-1, y) + 2*get(x, y-1)
+}
+
+// cbfInc8x8 is 9.3.3.1.1.9 for categories 5, 9 and 13, whose neighbour carries
+// a transform block only if it too took the 8x8 transform.
+func (d *Decoder) cbfInc8x8(n *neighbors, mb *mbInfo, blk8, comp int) int {
+	get := func(xN, yN int) int {
+		a, blk := d.lumaBlockNeighbor(n, xN, yN)
+
+		i := comp*16 + int(blk)
+
+		if a == curMb {
+			if mb.nz[i] != 0 {
+				return 1
+			}
+
+			return 0
+		}
+
+		return d.cbfCond(a, mb.intra, func(m *mbInfo) bool { return m.trans8x8 && m.nz[i] != 0 })
+	}
+
+	x, y := int(blk8x8X[blk8]), int(blk8x8Y[blk8])
 
 	return get(x-1, y) + 2*get(x, y-1)
 }
@@ -1081,7 +1125,7 @@ func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCo
 	sigTab, lastTab := &coeffInc, &coeffInc
 
 	switch cat {
-	case 5:
+	case 5, 9, 13:
 		sigTab, lastTab = &sigCoeffOffset8x8[d.mbField], &lastCoeffOffset8x8
 	case 3:
 		sigTab = &chromaDCInc[d.chromaDCShift]
@@ -1147,14 +1191,18 @@ func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCo
 	}
 }
 
-func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n *neighbors, res *mbResidual) error {
-	*res = mbResidual{}
+// residualPlaneCABAC is residual_luma of 7.3.5.3.1, which ChromaArrayType 3
+// runs for Cb and Cr as well.
+func (d *Decoder) residualPlaneCABAC(ca *cabac, mb *mbInfo, n *neighbors,
+	res *planeResidual, comp int,
+) {
+	cats := &planeBlockCat[comp]
 
 	if mb.typ == mbTypeI16x16 {
-		if ca.decision(ctxCodedBlockFlag+cbfBlockCatOffset[0]+d.cbfIncDC(n, mb, 1, true)) != 0 {
-			mb.cbfDC |= 1
+		if ca.decision(cbfCtxBase[cats[0]]+d.cbfIncDC(n, mb, 1<<comp, true)) != 0 {
+			mb.cbfDC |= 1 << comp
 
-			d.residualCABAC(ca, res.lumaDC[:], d.scan4x4[:], 0, 16)
+			d.residualCABAC(ca, res.dc[:], d.scan4x4[:], cats[0], 16)
 		}
 	}
 
@@ -1164,10 +1212,16 @@ func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n *neig
 		}
 
 		if mb.trans8x8 {
-			d.residualCABAC(ca, res.luma8x8[blk8][:], d.scan8x8[:], 5, 64)
+			// 7.3.5.3.3 sends this only when ChromaArrayType is 3.
+			if d.chromaArrayType == 3 &&
+				ca.decision(cbfCtxBase[cats[3]]+d.cbfInc8x8(n, mb, blk8, comp)) == 0 {
+				continue
+			}
+
+			d.residualCABAC(ca, res.blk8[blk8][:], d.scan8x8[:], cats[3], 64)
 
 			for k := range 4 {
-				mb.nz[blk8*4+k] = 1
+				mb.nz[comp*16+blk8*4+k] = 1
 			}
 
 			continue
@@ -1177,19 +1231,27 @@ func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n *neig
 			blk := blk8*4 + k
 			x, y := int(blk4x4X[blk]), int(blk4x4Y[blk])
 
-			cat, maxCoeff, start := 2, 16, 0
+			cat, maxCoeff, start := cats[2], 16, 0
 			if mb.typ == mbTypeI16x16 {
-				cat, maxCoeff, start = 1, 15, 1
+				cat, maxCoeff, start = cats[1], 15, 1
 			}
 
-			if ca.decision(ctxCodedBlockFlag+cbfBlockCatOffset[cat]+d.cbfIncLuma(n, addr, mb, x, y)) == 0 {
+			if ca.decision(cbfCtxBase[cat]+d.cbfIncLuma(n, mb, x, y, comp)) == 0 {
 				continue
 			}
 
-			mb.nz[blk] = 1
+			mb.nz[comp*16+blk] = 1
 
-			d.residualCABAC(ca, res.luma[blk][:], d.scan4x4[start:], cat, maxCoeff)
+			d.residualCABAC(ca, res.blk[blk][:], d.scan4x4[start:], cat, maxCoeff)
 		}
+	}
+}
+
+func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n *neighbors, res *mbResidual) error {
+	res.reset()
+
+	for comp := range d.mbPlanes {
+		d.residualPlaneCABAC(ca, mb, n, res.plane(comp), comp)
 	}
 
 	if mb.cbpChroma == 0 {
@@ -1201,7 +1263,7 @@ func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n *neig
 	}
 
 	for comp := range 2 {
-		if ca.decision(ctxCodedBlockFlag+cbfBlockCatOffset[3]+d.cbfIncDC(n, mb, 2<<comp, false)) == 0 {
+		if ca.decision(cbfCtxBase[3]+d.cbfIncDC(n, mb, 2<<comp, false)) == 0 {
 			continue
 		}
 
@@ -1215,7 +1277,7 @@ func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n *neig
 			for blk := range d.chromaBlocks {
 				x, y := blk%2*4, blk/2*4
 
-				if ca.decision(ctxCodedBlockFlag+cbfBlockCatOffset[4]+d.cbfIncChroma(n, addr, mb, x, y, comp)) == 0 {
+				if ca.decision(cbfCtxBase[4]+d.cbfIncChroma(n, addr, mb, x, y, comp)) == 0 {
 					continue
 				}
 

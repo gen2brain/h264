@@ -112,6 +112,14 @@ func rawPixFmt(p *Picture) string {
 func planarAs(p *Picture, format string) []byte {
 	out := planarYUV(p)
 
+	// A 4:4:4 vector carrying RGB codes it as GBR, and the reference file holds
+	// those same three planes in the order red, green, blue.
+	if strings.HasPrefix(format, "gbrp") && p.WidthC != 0 {
+		n := len(out) / 3
+
+		return append(append(append([]byte{}, out[2*n:]...), out[:n]...), out[n:2*n]...)
+	}
+
 	if p.WidthC != 0 || format == "" || strings.HasPrefix(format, "gray") {
 		return out
 	}
@@ -205,7 +213,15 @@ func ffmpegYUV(t *testing.T, path, pixFmt string, deblock bool) []byte {
 		args = append(args, "-vf", "extractplanes=y")
 	}
 
-	args = append(args, "-f", "rawvideo", "-pix_fmt", pixFmt, "-")
+	args = append(args, "-f", "rawvideo")
+
+	// Naming a YUV format for a stream FFmpeg reconstructs as GBR asks it to
+	// convert. Its native layout is the coded one either way.
+	if !strings.HasPrefix(pixFmt, "yuv444") {
+		args = append(args, "-pix_fmt", pixFmt)
+	}
+
+	args = append(args, "-")
 
 	var stdout bytes.Buffer
 
@@ -338,7 +354,7 @@ var knownWrong = map[string]bool{
 }
 
 const (
-	intraBaseline       = 340
+	intraBaseline       = 351
 	intraErrorAllowance = 0
 )
 
@@ -367,7 +383,7 @@ type conformanceSuite struct {
 var conformanceSuites = []conformanceSuite{
 	{"JVT-AVC_V1", 130},
 	{"JVT-FR-EXT", 69},
-	{"JVT-Professional_profiles", 24},
+	{"JVT-Professional_profiles", 35},
 }
 
 type conformanceVector struct {

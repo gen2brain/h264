@@ -22,10 +22,11 @@ display order.
 
 ### Supported
 
-8-bit 4:2:0, Baseline/Main/High, CAVLC and CABAC, I/P/B slices, all partition shapes, spatial and
-temporal direct, weighted and implicit bi-prediction, long-term references, MMCO, all three POC
-types, 8x8 transform, scaling lists, PCM, constrained intra, multiple slices, deblocking, PAFF
-and MBAFF.
+Monochrome, 4:2:0, 4:2:2 and 4:4:4 at 8 to 14 bits, including separately coded colour planes.
+Baseline through High 4:4:4 Predictive, CAVLC and CABAC, I/P/B slices, all partition shapes,
+spatial and temporal direct, weighted and implicit bi-prediction, long-term references, MMCO, all
+three POC types, 8x8 transform, scaling lists, PCM, constrained intra, multiple slices,
+deblocking, PAFF and MBAFF.
 
 ### License
 

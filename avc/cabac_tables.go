@@ -4494,11 +4494,11 @@ var golombToInterCBP = [48]uint8{
 	17, 18, 20, 24, 19, 21, 26, 28, 23, 27, 29, 30, 22, 25, 38, 41,
 }
 
-var golombToIntraCBPGray = [16]uint8{
+var golombToIntraCBPNoChroma = [16]uint8{
 	15, 0, 7, 11, 13, 14, 3, 5, 10, 12, 1, 2, 4, 8, 6, 9,
 }
 
-var golombToInterCBPGray = [16]uint8{
+var golombToInterCBPNoChroma = [16]uint8{
 	0, 1, 2, 4, 8, 3, 5, 10, 12, 15, 7, 11, 13, 14, 6, 9,
 }
 

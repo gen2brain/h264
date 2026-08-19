@@ -46,9 +46,8 @@ is not.
 [ErrInvalid] means the bitstream is malformed. [ErrUnsupported] means it is
 valid and declares a coding tool this decoder does not implement, which is
 refused rather than decoded into a picture that merely looks plausible. Those
-tools are 4:4:4 sampling, the lossless transform bypass, separate colour
-planes, SI and SP slices, slice groups, data partitioning, and the multiview
-and scalable extensions.
+tools are the lossless transform bypass, SI and SP slices, slice groups, data
+partitioning, and the multiview and scalable extensions.
 
 # Limits
 
@@ -189,9 +188,13 @@ type Decoder struct {
 	mvStepC               int
 	mbWidthC, mbHeightC   int
 	chromaBlocks          int
-	maxY, maxC            int32
-	bdOffsetY, bdOffsetC  int32
-	shiftY, shiftC        uint32
+
+	// mbPlanes is the colour plane count one macroblock layer carries, 7.3.5.3.
+	mbPlanes int
+
+	maxY, maxC           int32
+	bdOffsetY, bdOffsetC int32
+	shiftY, shiftC       uint32
 
 	scale levelScale
 
@@ -382,6 +385,12 @@ func (d *Decoder) activate(s *SPS, p *PPS) error {
 	d.mvStepC = 8 / (4 * d.subHeightC)
 	d.mbWidthC, d.mbHeightC = int(s.MbWidthC()), int(s.MbHeightC())
 	d.chromaBlocks = d.mbWidthC * d.mbHeightC / 16
+
+	d.mbPlanes = 1
+	if d.chromaArrayType == 3 {
+		d.mbPlanes = 3
+	}
+
 	d.chromaDCShift = 2 - (d.subWShift + d.subHShift)
 	d.maxY = 1<<s.BitDepthY() - 1
 	d.maxC = 1<<s.BitDepthC() - 1
@@ -433,8 +442,6 @@ func (d *Decoder) activate(s *SPS, p *PPS) error {
 
 func (d *Decoder) refuse(s *SPS, p *PPS) error {
 	switch {
-	case s.ChromaArrayType() == 3:
-		return errUnsupportedf("chroma_format_idc %d", s.ChromaFormatIDC)
 	case s.QpprimeYZeroTransformBypass:
 		return errUnsupportedf("qpprime_y_zero_transform_bypass_flag")
 	case p.NumSliceGroupsMinus1 > 0:
@@ -589,6 +596,42 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 	d.savePlane()
 
 	return err
+}
+
+// deblockPlanes runs 8.7 over each colour plane.
+func (d *Decoder) deblockPlanes() {
+	if d.separate {
+		for i := range d.planeState {
+			if len(d.planeState[i].slices) == 0 {
+				continue
+			}
+
+			d.selectPlane(i)
+			d.deblockPicture(d.slices)
+		}
+
+		return
+	}
+
+	if len(d.slices) == 0 {
+		return
+	}
+
+	if d.mbPlanes == 1 {
+		d.deblockPicture(d.slices)
+
+		return
+	}
+
+	cur := d.cur
+
+	for plane := range d.mbPlanes {
+		d.plane, d.cur = plane, cur.plane(plane)
+
+		d.deblockPicture(d.slices)
+	}
+
+	d.plane, d.cur = 0, cur
 }
 
 // planeList points a reference list at the colour plane the slice codes.
@@ -756,19 +799,7 @@ func (d *Decoder) finishPicture() {
 	}
 
 	if !d.noDeblock {
-		planes := 1
-		if d.separate {
-			planes = 3
-		}
-
-		for i := range d.planeState[:planes] {
-			if len(d.planeState[i].slices) == 0 {
-				continue
-			}
-
-			d.selectPlane(i)
-			d.deblockPicture(d.slices)
-		}
+		d.deblockPlanes()
 	}
 
 	pic := d.cur

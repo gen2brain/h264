@@ -336,12 +336,38 @@ func abs32(v int32) int32 {
 	return v
 }
 
+// planeResidual holds the coefficients of one colour plane decoded by the luma
+// process, which 7.3.5.3 runs three times when ChromaArrayType is 3.
+type planeResidual struct {
+	dc   [16]int32
+	blk  [16][16]int32
+	blk8 [4][64]int32
+}
+
 type mbResidual struct {
-	lumaDC   [16]int32
-	luma     [16][16]int32
-	luma8x8  [4][64]int32
+	luma     planeResidual
 	chromaDC [2][8]int32
 	chroma   [2][8][16]int32
+
+	ext *[2]planeResidual
+}
+
+func (r *mbResidual) plane(i int) *planeResidual {
+	if i == 0 {
+		return &r.luma
+	}
+
+	return &r.ext[i-1]
+}
+
+func (r *mbResidual) reset() {
+	ext := r.ext
+
+	*r = mbResidual{ext: ext}
+
+	if ext != nil {
+		*ext = [2]planeResidual{}
+	}
 }
 
 func (d *Decoder) decodeSliceDataCAVLC(nal NALUnit, h *SliceHeader) error {
@@ -363,6 +389,10 @@ func (d *Decoder) decodeSliceDataCAVLC(nal NALUnit, h *SliceHeader) error {
 	total := d.mbWidth * d.mbHeight
 
 	var res mbResidual
+
+	if d.mbPlanes > 1 {
+		res.ext = new([2]planeResidual)
+	}
 
 	skipTop := int32(-1)
 	prevSkipped := false
@@ -559,7 +589,7 @@ func (d *Decoder) decodeMacroblock(c *getBits, h *SliceHeader, addr int32, qpY *
 			n := t - 1
 			mb.i16Mode = uint8(n % 4)
 
-			if d.chromaArrayType != 0 {
+			if d.chromaArrayType == 1 || d.chromaArrayType == 2 {
 				mb.cbpChroma = uint8(n / 4 % 3)
 			}
 
@@ -589,15 +619,15 @@ func (d *Decoder) decodeMacroblock(c *getBits, h *SliceHeader, addr int32, qpY *
 	if mb.typ != mbTypeI16x16 {
 		v := c.ue()
 
-		if d.chromaArrayType == 0 {
+		if d.chromaArrayType == 0 || d.chromaArrayType == 3 {
 			if v > 15 {
 				return errInvalidf("coded_block_pattern %d", v)
 			}
 
 			if mb.intra {
-				mb.cbpLuma = golombToIntraCBPGray[v]
+				mb.cbpLuma = golombToIntraCBPNoChroma[v]
 			} else {
-				mb.cbpLuma = golombToInterCBPGray[v]
+				mb.cbpLuma = golombToInterCBPNoChroma[v]
 			}
 		} else {
 			if v > 47 {
@@ -804,7 +834,7 @@ func (d *Decoder) decodePCM(c *getBits, addr int32, mb *mbInfo, qpY *int32) erro
 
 	mb.cbpLuma = 15
 
-	if p.WidthC != 0 {
+	if d.chromaArrayType == 1 || d.chromaArrayType == 2 {
 		mb.cbpChroma = 2
 	}
 
@@ -822,7 +852,7 @@ func (d *Decoder) blockNC(n *neighbors, addr int32, x, y, comp int) int {
 			blk uint8
 		)
 
-		if comp == 0 {
+		if comp == 0 || d.chromaArrayType == 3 {
 			a, blk = d.lumaBlockNeighbor(n, xN, yN)
 		} else {
 			a, blk = d.chromaBlockNeighbor(n, xN, yN, d.mbWidthC, d.mbHeightC)
@@ -842,11 +872,7 @@ func (d *Decoder) blockNC(n *neighbors, addr int32, x, y, comp int) int {
 			return 16
 		}
 
-		if comp == 0 {
-			return int(m.nz[blk])
-		}
-
-		return int(m.nz[16+(comp-1)*16+int(blk)])
+		return int(m.nz[comp*16+int(blk)])
 	}
 
 	na := get(x-1, y)
@@ -864,22 +890,22 @@ func (d *Decoder) blockNC(n *neighbors, addr int32, x, y, comp int) int {
 	return 0
 }
 
-func (d *Decoder) decodeResidual(c *getBits, addr int32, mb *mbInfo, res *mbResidual) error {
-	n := d.mbNeighbors(addr)
-
+// residualPlaneCAVLC is residual_luma of 7.3.5.3.1, which ChromaArrayType 3
+// runs for Cb and Cr as well.
+func (d *Decoder) residualPlaneCAVLC(c *getBits, n *neighbors, addr int32,
+	mb *mbInfo, res *planeResidual, comp int,
+) error {
 	var b coeffBlock
 
-	*res = mbResidual{}
-
 	if mb.typ == mbTypeI16x16 {
-		nC := d.blockNC(&n, addr, 0, 0, 0)
+		nC := d.blockNC(n, addr, 0, 0, comp)
 
 		if err := d.residualBlockCAVLC(c, &b, nC, 16); err != nil {
 			return err
 		}
 
 		for k := range 16 {
-			res.lumaDC[d.scan4x4[k]] = b.level[k]
+			res.dc[d.scan4x4[k]] = b.level[k]
 		}
 	}
 
@@ -892,7 +918,7 @@ func (d *Decoder) decodeResidual(c *getBits, addr int32, mb *mbInfo, res *mbResi
 			blk := blk8*4 + k
 			x, y := int(blk4x4X[blk]), int(blk4x4Y[blk])
 
-			nC := d.blockNC(&n, addr, x, y, 0)
+			nC := d.blockNC(n, addr, x, y, comp)
 
 			maxCoeff, start := 16, 0
 			if mb.typ == mbTypeI16x16 {
@@ -903,19 +929,35 @@ func (d *Decoder) decodeResidual(c *getBits, addr int32, mb *mbInfo, res *mbResi
 				return err
 			}
 
-			mb.nz[blk] = uint8(b.total)
+			mb.nz[comp*16+blk] = uint8(b.total)
 
 			if mb.trans8x8 {
 				for i := range 16 {
-					res.luma8x8[blk8][d.scan8x8[4*i+k]] = b.level[i]
+					res.blk8[blk8][d.scan8x8[4*i+k]] = b.level[i]
 				}
 
 				continue
 			}
 
 			for i := range maxCoeff {
-				res.luma[blk][d.scan4x4[start+i]] = b.level[i]
+				res.blk[blk][d.scan4x4[start+i]] = b.level[i]
 			}
+		}
+	}
+
+	return nil
+}
+
+func (d *Decoder) decodeResidual(c *getBits, addr int32, mb *mbInfo, res *mbResidual) error {
+	n := d.mbNeighbors(addr)
+
+	var b coeffBlock
+
+	res.reset()
+
+	for comp := range d.mbPlanes {
+		if err := d.residualPlaneCAVLC(c, &n, addr, mb, res.plane(comp), comp); err != nil {
+			return err
 		}
 	}
 
