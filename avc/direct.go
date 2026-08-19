@@ -227,8 +227,15 @@ func (d *Decoder) colZero(addr int32, x, y int) bool {
 func (d *Decoder) directSpatial(addr int32, n *neighbors, x, y, w, h int) {
 	refIdx, mv, zero := d.spatialDirectBase(n, addr)
 
-	for j := y; j < y+h; j += 4 {
-		for i := x; i < x+w; i += 4 {
+	// direct_8x8_inference_flag makes colZero read the corner of each 8x8, so
+	// the four blocks of one share a vector and are predicted together.
+	step := 4
+	if d.direct8x8 {
+		step = 8
+	}
+
+	for j := y; j < y+h; j += step {
+		for i := x; i < x+w; i += step {
 			m := mvInfo{refIdx: refIdx}
 
 			if !zero {
@@ -247,9 +254,13 @@ func (d *Decoder) directSpatial(addr int32, n *neighbors, x, y, w, h int) {
 				m.ref[l] = d.refIdent(m.refIdx[l], l)
 			}
 
-			d.mvs[int(addr)*16+int(blk4x4Idx[j/4][i/4])] = m
+			for jj := j; jj < j+step; jj += 4 {
+				for ii := i; ii < i+step; ii += 4 {
+					d.mvs[int(addr)*16+int(blk4x4Idx[jj/4][ii/4])] = m
+				}
+			}
 
-			d.predictPart(addr, i, j, 4, 4, m)
+			d.predictPart(addr, i, j, step, step, m)
 		}
 	}
 }
