@@ -158,6 +158,10 @@ func (d *Decoder) predictPart8(addr int32, x, y, w, h int, m mvInfo) {
 	d.chromaGeom(&g0, r0, cxp, cyp, cw, ch, m.mv[0])
 	d.chromaGeom(&g1, r1, cxp, cyp, cw, ch, m.mv[1])
 
+	var wc [2]biWeight
+
+	d.biWeightsChroma(&wc, m.refIdx[0], m.refIdx[1])
+
 	for comp := range 2 {
 		g0.src, g1.src = r0.pic.Cb, r1.pic.Cb
 		if comp == 1 {
@@ -172,9 +176,7 @@ func (d *Decoder) predictPart8(addr int32, x, y, w, h int, m mvInfo) {
 			dst = cur.Cr
 		}
 
-		d.biWeightsChroma(&wt, m.refIdx[0], m.refIdx[1], comp)
-
-		combine(dst[cyp*cur.StrideC+cxp:], cur.StrideC, b0, b1, cw, ch, &wt)
+		combine(dst[cyp*cur.StrideC+cxp:], cur.StrideC, b0, b1, cw, ch, &wc[comp])
 	}
 }
 
@@ -211,6 +213,8 @@ func (d *Decoder) predictPartWide(addr int32, x, y, w, h int, m mvInfo) {
 	var g0, g1 mcPart16
 	d.chromaGeomWide(&g0, r0, cxp, cyp, cw, ch, m.mv[0])
 	d.chromaGeomWide(&g1, r1, cxp, cyp, cw, ch, m.mv[1])
+	var wc [2]biWeight
+	d.biWeightsChroma(&wc, m.refIdx[0], m.refIdx[1])
 	for comp := range 2 {
 		g0.src, g1.src = r0.pic.Cb16, r1.pic.Cb16
 		if comp == 1 {
@@ -222,8 +226,7 @@ func (d *Decoder) predictPartWide(addr int32, x, y, w, h int, m mvInfo) {
 		if comp == 1 {
 			dst = cur.Cr16
 		}
-		d.biWeightsChroma(&wt, m.refIdx[0], m.refIdx[1], comp)
-		combineWide(dst[cyp*cur.StrideC+cxp:], cur.StrideC, b0, b1, cw, ch, &wt)
+		combineWide(dst[cyp*cur.StrideC+cxp:], cur.StrideC, b0, b1, cw, ch, &wc[comp])
 	}
 }
 
@@ -245,21 +248,31 @@ func (d *Decoder) biWeights(wt *biWeight, r0, r1 int8) {
 	}
 }
 
-func (d *Decoder) biWeightsChroma(wt *biWeight, r0, r1 int8, comp int) {
-	*wt = biWeight{w0: 1, w1: 1, maxVal: d.maxC}
+// biWeightsChroma is 8.4.2.3.1 for both chroma components, which the implicit
+// and default modes weight alike and only the explicit one separates.
+func (d *Decoder) biWeightsChroma(wt *[2]biWeight, r0, r1 int8) {
+	wt[0] = biWeight{w0: 1, w1: 1, maxVal: d.maxC}
 
 	switch d.bipredIDC {
 	case 1:
 		if int(r0) < len(d.weightL0) && int(r1) < len(d.weightL1) {
 			a, b := &d.weightL0[r0], &d.weightL1[r1]
 
-			wt.w0, wt.w1 = a.chromaWeight[comp], b.chromaWeight[comp]
-			wt.o0, wt.o1 = a.chromaOffset[comp], b.chromaOffset[comp]
-			wt.logWD = d.chromaDenom
+			wt[1] = wt[0]
+
+			for comp := range wt {
+				wt[comp].w0, wt[comp].w1 = a.chromaWeight[comp], b.chromaWeight[comp]
+				wt[comp].o0, wt[comp].o1 = a.chromaOffset[comp], b.chromaOffset[comp]
+				wt[comp].logWD = d.chromaDenom
+			}
+
+			return
 		}
 	case 2:
-		d.implicitWeights(wt, r0, r1)
+		d.implicitWeights(&wt[0], r0, r1)
 	}
+
+	wt[1] = wt[0]
 }
 
 const implicitBias = 1000
