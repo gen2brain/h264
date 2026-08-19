@@ -24,6 +24,10 @@ func (d *Decoder) setColocated(r refPic) {
 	}
 
 	frame := e.pic
+	if d.separate {
+		frame = frame.plane(d.plane)
+	}
+
 	parity := r.parity
 
 	// A frame reads whichever field of a two-field picture its own count is

@@ -35,9 +35,47 @@ type Picture struct {
 	pairCoded bool
 
 	fields [2]*Picture
+	views  [3]*Picture
+
+	// separate records that the three planes were coded independently, which
+	// 7.4.3 decodes as three monochrome pictures of the same size.
+	separate bool
 
 	pool *picPool
 	refs int32
+}
+
+// plane is one colour plane of a picture coded with separate_colour_plane_flag,
+// which 7.4.3 decodes as a monochrome picture of its own. The view shares the
+// samples and takes its own third of the motion field.
+func (p *Picture) plane(id int) *Picture {
+	if v := p.views[id]; v != nil {
+		return v
+	}
+
+	v := new(Picture)
+	*v = *p
+
+	v.pool, v.refs = nil, 0
+	v.fields = [2]*Picture{}
+	v.views = [3]*Picture{}
+
+	switch id {
+	case 1:
+		v.Y, v.Y16 = p.Cb, p.Cb16
+	case 2:
+		v.Y, v.Y16 = p.Cr, p.Cr16
+	}
+
+	v.StrideY = p.StrideC
+	v.WidthC, v.HeightC = 0, 0
+
+	third := len(p.col) / 3
+	v.col = p.col[id*third:][:third]
+
+	p.views[id] = v
+
+	return v
 }
 
 // field is one field of a frame, sharing its samples through a doubled stride.
@@ -117,6 +155,7 @@ func (p *Picture) release() {
 	p.Y16, p.Cb16, p.Cr16 = nil, nil, nil
 	p.col = nil
 	p.colField = nil
+	p.views = [3]*Picture{}
 	p.fields = [2]*Picture{}
 
 	pool.put(p.geom(), b)
@@ -129,11 +168,21 @@ type picGeom struct {
 	wide             bool
 }
 
+// colPlanes is how many motion fields the picture stores, which is one for
+// each independently coded colour plane.
+func (p *Picture) colPlanes() int {
+	if p.separate {
+		return 3
+	}
+
+	return 1
+}
+
 func (p *Picture) geom() picGeom {
 	return picGeom{
 		strideY: p.StrideY, height: p.Height,
 		strideC: p.StrideC, heightC: p.HeightC,
-		blocks: p.Width / 16 * (p.Height / 16) * 16,
+		blocks: p.Width / 16 * (p.Height / 16) * 16 * p.colPlanes(),
 		wide:   p.BitDepth > 8 || p.BitDepthC > 8,
 	}
 }
@@ -204,7 +253,11 @@ func (d *Decoder) newPicture(s *SPS) *Picture {
 	h := int(s.FrameHeightInMbs()) * 16
 
 	wc, hc := 0, 0
-	if s.ChromaArrayType() != 0 {
+
+	switch {
+	case s.SeparateColourPlane:
+		wc, hc = w, h
+	case s.ChromaArrayType() != 0:
 		wc = w / int(s.SubWidthC())
 		hc = h / int(s.SubHeightC())
 	}
@@ -221,6 +274,7 @@ func (d *Decoder) newPicture(s *SPS) *Picture {
 		HeightC:      hc,
 		pool:         &d.pool,
 		refs:         1,
+		separate:     s.SeparateColourPlane,
 	}
 
 	if s.FrameCropping {

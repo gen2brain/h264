@@ -156,6 +156,14 @@ func (d *Decoder) noSmallParts(m *mbInfo) bool {
 	return true
 }
 
+// planeLayer is the macroblock layer of one independently coded colour plane.
+type planeLayer struct {
+	mbs     []mbInfo
+	mvd     []int16
+	slices  []sliceParams
+	sliceID uint16
+}
+
 const defaultSizeLimit = 1 << 25
 
 // Decoder decodes a stream one NAL unit at a time.
@@ -199,6 +207,13 @@ type Decoder struct {
 	mbs          []mbInfo
 	mvs          []mvInfo
 	mvd          []int16
+
+	// A picture with separate_colour_plane_flag carries three independently
+	// coded planes, each with its own macroblock layer.
+	separate   bool
+	plane      int
+	planesSeen uint8
+	planeState [3]planeLayer
 
 	prevQpDelta bool
 
@@ -377,13 +392,30 @@ func (d *Decoder) activate(s *SPS, p *PPS) error {
 	d.mbWidth = int32(w)
 	d.frameMbHeight = int32(h)
 
-	if n := w * h; cap(d.mbs) < n {
-		d.mbs = make([]mbInfo, n)
-		d.mvd = make([]int16, n*64)
+	d.separate = s.SeparateColourPlane
+
+	planes := 1
+	if d.separate {
+		planes = 3
+	}
+
+	n := w * h
+
+	for i := range d.planeState[:planes] {
+		l := &d.planeState[i]
+
+		if cap(l.mbs) < n {
+			l.mbs = make([]mbInfo, n)
+			l.mvd = make([]int16, n*64)
+		} else {
+			l.mbs = l.mbs[:n]
+			l.mvd = l.mvd[:n*64]
+		}
+	}
+
+	if cap(d.mbPos) < n {
 		d.mbPos = make([]mbPoint, n)
 	} else {
-		d.mbs = d.mbs[:n]
-		d.mvd = d.mvd[:n*64]
 		d.mbPos = d.mbPos[:n]
 	}
 
@@ -403,8 +435,6 @@ func (d *Decoder) refuse(s *SPS, p *PPS) error {
 	switch {
 	case s.ChromaArrayType() == 3:
 		return errUnsupportedf("chroma_format_idc %d", s.ChromaFormatIDC)
-	case s.SeparateColourPlane:
-		return errUnsupportedf("separate_colour_plane_flag")
 	case s.QpprimeYZeroTransformBypass:
 		return errUnsupportedf("qpprime_y_zero_transform_bypass_flag")
 	case p.NumSliceGroupsMinus1 > 0:
@@ -442,7 +472,15 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 
 	idr := nal.Type == NALSliceIDR
 
-	if h.FirstMbInSlice == 0 {
+	// Every colour plane of a picture coded with separate_colour_plane_flag
+	// opens with first_mb_in_slice zero, so a plane already seen is what says
+	// the access unit has ended.
+	start := h.FirstMbInSlice == 0
+	if start && sps.SeparateColourPlane && d.cur != nil {
+		start = d.planesSeen&(1<<h.ColourPlaneID) != 0
+	}
+
+	if start {
 		d.finishPicture()
 
 		if idr {
@@ -465,6 +503,8 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 	if d.cur == nil {
 		return errInvalidf("slice before the first picture")
 	}
+
+	d.selectPlane(int(h.ColourPlaneID))
 
 	if h.SliceType != SliceI {
 		maxPicNum := int32(sps.MaxFrameNum())
@@ -492,12 +532,16 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 			return err
 		}
 
+		d.planeList(d.list)
+
 		if h.SliceType == SliceB {
 			d.list1, err = d.buf.modifyList(d.list1, h.RefPicListModL1,
 				int(h.NumRefIdxL1ActiveMinus1)+1, currPicNum, maxPicNum, d.fieldPic, d.bottom)
 			if err != nil {
 				return err
 			}
+
+			d.planeList(d.list1)
 
 			if len(d.list1) == 0 || d.list1[0].pic == nil {
 				return errInvalidf("B slice with no backward reference")
@@ -537,10 +581,56 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 	})
 
 	if pps.EntropyCodingMode {
-		return d.decodeSliceDataCABAC(nal, h)
+		err = d.decodeSliceDataCABAC(nal, h)
+	} else {
+		err = d.decodeSliceDataCAVLC(nal, h)
 	}
 
-	return d.decodeSliceDataCAVLC(nal, h)
+	d.savePlane()
+
+	return err
+}
+
+// planeList points a reference list at the colour plane the slice codes.
+func (d *Decoder) planeList(l []refPic) {
+	if !d.separate {
+		return
+	}
+
+	for i := range l {
+		if l[i].pic != nil {
+			l[i].pic = l[i].pic.plane(d.plane)
+		}
+	}
+}
+
+// selectPlane makes the macroblock layer of one colour plane current. A stream
+// without separate_colour_plane_flag has only the one.
+func (d *Decoder) selectPlane(id int) {
+	l := &d.planeState[id]
+
+	d.plane = id
+	d.planesSeen |= 1 << id
+
+	d.mbs, d.mvd = l.mbs, l.mvd
+	d.slices, d.sliceID = l.slices, l.sliceID
+
+	d.cur = d.curFrame
+	if d.separate {
+		d.cur = d.curFrame.plane(id)
+	}
+
+	if d.fieldPic {
+		d.cur = d.cur.field(d.bottom)
+	}
+
+	d.mvs = d.cur.col
+}
+
+func (d *Decoder) savePlane() {
+	l := &d.planeState[d.plane]
+
+	l.slices, l.sliceID = d.slices, d.sliceID
 }
 
 func sliceTypeName(t SliceType) string {
@@ -605,12 +695,23 @@ func (d *Decoder) startPicture(s *SPS, h *SliceHeader, idr bool, refIDC uint8) {
 		d.cur = d.curFrame
 	}
 
-	d.mvs = d.cur.col
-	d.sliceID = 0
-	d.slices = d.slices[:0]
+	d.planesSeen = 0
 
-	clear(d.mbs)
-	clear(d.mvd)
+	planes := 1
+	if d.separate {
+		planes = 3
+	}
+
+	for i := range d.planeState[:planes] {
+		l := &d.planeState[i]
+
+		l.slices, l.sliceID = l.slices[:0], 0
+
+		clear(l.mbs)
+		clear(l.mvd)
+	}
+
+	d.selectPlane(0)
 
 	top, bot := d.buf.poc(s, h, idr, refIDC)
 	d.pocTop, d.pocBot = top, bot
@@ -654,8 +755,20 @@ func (d *Decoder) finishPicture() {
 		return
 	}
 
-	if len(d.slices) > 0 && !d.noDeblock {
-		d.deblockPicture(d.slices)
+	if !d.noDeblock {
+		planes := 1
+		if d.separate {
+			planes = 3
+		}
+
+		for i := range d.planeState[:planes] {
+			if len(d.planeState[i].slices) == 0 {
+				continue
+			}
+
+			d.selectPlane(i)
+			d.deblockPicture(d.slices)
+		}
 	}
 
 	pic := d.cur

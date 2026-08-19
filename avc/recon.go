@@ -332,7 +332,7 @@ func reconstruct[P pixel](d *Decoder, n *neighbors, addr int32, lay mbLayout, mb
 
 func reconI4x4[P pixel](d *Decoder, n *neighbors, lay mbLayout, mb *mbInfo, res *mbResidual, qpY int32, y []P) {
 	p := lay.pic
-	scale := &d.scale.l4[0][qpY%6]
+	scale := &d.scale.l4[d.plane][qpY%6]
 	left := d.leftIntra(n, 16)
 
 	for blk := range 16 {
@@ -357,7 +357,7 @@ func reconI4x4[P pixel](d *Decoder, n *neighbors, lay mbLayout, mb *mbInfo, res 
 
 func reconI8x8[P pixel](d *Decoder, n *neighbors, lay mbLayout, mb *mbInfo, res *mbResidual, qpY int32, y []P) {
 	p := lay.pic
-	scale := &d.scale.l8[0][qpY%6]
+	scale := &d.scale.l8[2*d.plane][qpY%6]
 	left := d.leftIntra(n, 16)
 
 	for blk8 := range 4 {
@@ -409,9 +409,9 @@ func reconI16x16[P pixel](d *Decoder, n *neighbors, lay mbLayout, mb *mbInfo, re
 	dc := res.lumaDC
 
 	hadamard4x4(&dc)
-	dequantLumaDC(&dc, d.scale.l4[0][qpY%6][0], qpY)
+	dequantLumaDC(&dc, d.scale.l4[d.plane][qpY%6][0], qpY)
 
-	scale := &d.scale.l4[0][qpY%6]
+	scale := &d.scale.l4[d.plane][qpY%6]
 
 	for blk := range 16 {
 		b := res.luma[blk]
@@ -834,8 +834,8 @@ func (d *Decoder) weightsFor(list int) []predWeight {
 
 func reconInter[P pixel](d *Decoder, addr int32, mb *mbInfo, res *mbResidual, px, py int, qpY int32, y []P) {
 	p := d.lay.pic
-	scale := &d.scale.l4[3][qpY%6]
-	scale8 := &d.scale.l8[1][qpY%6]
+	scale := &d.scale.l4[3+d.plane][qpY%6]
+	scale8 := &d.scale.l8[1+2*d.plane][qpY%6]
 
 	for blk8 := range 4 {
 		if mb.cbpLuma&(1<<blk8) == 0 {

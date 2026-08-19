@@ -123,6 +123,10 @@ func ParseSliceHeader(rbsp []byte, nal NALUnit, sps *SPS, pps *PPS) (*SliceHeade
 
 	if sps.SeparateColourPlane {
 		h.ColourPlaneID = c.bits(2)
+
+		if h.ColourPlaneID > 2 {
+			return nil, errInvalidf("colour_plane_id %d", h.ColourPlaneID)
+		}
 	}
 
 	h.FrameNum = c.bits(int(sps.Log2MaxFrameNumMinus4) + 4)
