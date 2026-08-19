@@ -72,6 +72,12 @@ func predLuma(sc *mcScratch, dst []uint8, off, stride int, ref []uint8, refStrid
 
 	switch {
 	case fx == 0 && fy == 0:
+		if mcCopy8Asm != nil {
+			mcCopy8Asm(&dst[off], stride, &src[srcOff], srcStride, w, h)
+
+			return
+		}
+
 		mcCopy(dst, off, stride, src, srcOff, srcStride, w, h)
 	case fy == 0:
 		if mcTapHAsm != nil && maxVal == 255 {
@@ -427,6 +433,12 @@ func predChroma(sc *mcScratch, dst []uint8, off, stride int, p *mcPart) {
 
 	switch {
 	case fx == 0 && fy == 0:
+		if mcCopy8Asm != nil {
+			mcCopy8Asm(&dst[off], stride, &src[srcOff], srcStride, w, h)
+
+			return
+		}
+
 		mcCopy(dst, off, stride, src, srcOff, srcStride, w, h)
 	case fy == 0:
 		if mcLinearAsm != nil {
