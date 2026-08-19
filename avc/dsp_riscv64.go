@@ -66,6 +66,17 @@ func coeffLevelRISCV64(c *cabac, dst *int32, scan *uint8, sig *[64]uint8,
 func residualBlockAsmRISCV64(c *cabac, dst *int32, scan *uint8, sigBase, lastBase int,
 	sigTab, lastTab *[63]uint8, maxCoeff, absBase, gt1 int)
 
+//go:noescape
+func combineWeight8RVV(dst *uint8, dstStride int, a, b *uint8, w, h int, wt *biWeight)
+
+// combineWeight reaches the kernel by a direct call: a dispatch table would
+// take the weights through a function value, and the pointer would escape.
+func combineWeight(dst *uint8, dstStride int, a, b *uint8, w, h int, wt *biWeight) bool {
+	combineWeight8RVV(dst, dstStride, a, b, w, h, wt)
+
+	return true
+}
+
 func coeffLevel(c *cabac, dst *int32, scan *uint8, sig *[64]uint8, numCoeff, absBase, gt1 int) bool {
 	coeffLevelRISCV64(c, dst, scan, sig, numCoeff, absBase, gt1)
 

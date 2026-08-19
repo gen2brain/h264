@@ -534,3 +534,80 @@ func TestWideInterPrediction(t *testing.T) {
 		}
 	}
 }
+
+// combineWeightGo is 8.4.2.3 written out, the reference the kernel must match.
+func combineWeightGo(dst []uint8, off, stride int, a, b []uint8, w, h int, wt *biWeight) {
+	round := int32(1) << wt.logWD
+	offset := (wt.o0 + wt.o1 + 1) >> 1
+	shift := wt.logWD + 1
+
+	for j := range h {
+		for i := range w {
+			v := (int32(a[j*w+i])*wt.w0 + int32(b[j*w+i])*wt.w1 + round) >> shift
+			dst[off+j*stride+i] = uint8(clip1(v+offset, wt.maxVal))
+		}
+	}
+}
+
+func TestCombineWeightAsm(t *testing.T) {
+	var (
+		probe = biWeight{w0: 1, w1: 1, maxVal: 255}
+		flat  [256]uint8
+		out   [64]uint8
+	)
+
+	if !combineWeight(&out[0], 8, &flat[0], &flat[0], 8, 8, &probe) {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(21, 22))
+
+	const stride = 40
+
+	a := make([]uint8, 16*16)
+	b := make([]uint8, 16*16)
+
+	sizes := [][2]int{
+		{16, 16}, {16, 8}, {8, 16}, {8, 8}, {8, 4}, {4, 8}, {4, 4}, {4, 2}, {2, 4}, {2, 2},
+	}
+
+	for kind := range 5 {
+		tapSource(a, kind, rng)
+		tapSource(b, 4-kind, rng)
+
+		for _, logWD := range []uint32{0, 1, 5, 7} {
+			for _, w0 := range []int32{-128, -1, 0, 1, 16, 1 << logWD, 64, 127} {
+				for _, w1 := range []int32{w0, 1 << logWD, -w0, 3, 127, -128} {
+					for _, o := range []int32{0, 1, -1, 127, -128} {
+						wt := biWeight{
+							w0: w0, w1: w1, o0: o, o1: o/2 - 3,
+							logWD: logWD, maxVal: 255,
+						}
+
+						for _, s := range sizes {
+							w, h := s[0], s[1]
+
+							want := make([]uint8, stride*48)
+							got := make([]uint8, stride*48)
+
+							for i := range want {
+								want[i] = 0xa5
+								got[i] = 0xa5
+							}
+
+							combineWeightGo(want, 0, stride, a, b, w, h, &wt)
+							combineWeight(&got[0], stride, &a[0], &b[0], w, h, &wt)
+
+							for i := range want {
+								if want[i] != got[i] {
+									t.Fatalf("kind %d %dx%d w0 %d w1 %d o %d denom %d: byte %d is %d, want %d",
+										kind, w, h, w0, w1, o, logWD, i, got[i], want[i])
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

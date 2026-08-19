@@ -76,6 +76,21 @@ func coeffLevel(c *cabac, dst *int32, scan *uint8, sig *[64]uint8, numCoeff, abs
 	return true
 }
 
+//go:noescape
+func combineWeight8AVX2(dst *uint8, dstStride int, a, b *uint8, w, h int, wt *biWeight)
+
+// combineWeight reaches the kernel by a direct call: a dispatch table would
+// take the weights through a function value, and the pointer would escape.
+func combineWeight(dst *uint8, dstStride int, a, b *uint8, w, h int, wt *biWeight) bool {
+	if !hasAVX2 {
+		return false
+	}
+
+	combineWeight8AVX2(dst, dstStride, a, b, w, h, wt)
+
+	return true
+}
+
 func dspInit() {
 	significanceAsm = significanceAMD64
 	mcCopy8Asm = mcCopy8SSE

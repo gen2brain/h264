@@ -611,6 +611,10 @@ func combine(dst []uint8, stride int, a, b *[256]uint8, w, h int, wt *biWeight) 
 		return
 	}
 
+	if wt.maxVal == 255 && combineWeight(&dst[0], stride, &a[0], &b[0], w, h, wt) {
+		return
+	}
+
 	for j := range h {
 		o := j * stride
 		row := dst[o : o+w]

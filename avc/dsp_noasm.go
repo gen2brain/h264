@@ -9,6 +9,10 @@ func residualBlock(c *cabac, dst *int32, scan *uint8, sigBase, lastBase int,
 	return false
 }
 
+func combineWeight(dst *uint8, dstStride int, a, b *uint8, w, h int, wt *biWeight) bool {
+	return false
+}
+
 func coeffLevel(c *cabac, dst *int32, scan *uint8, sig *[64]uint8, numCoeff, absBase, gt1 int) bool {
 	return false
 }
