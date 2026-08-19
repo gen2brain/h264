@@ -13,10 +13,6 @@ type mbLayout struct {
 }
 
 func (d *Decoder) startMB(addr int32) {
-	if d.cache.check != nil {
-		d.cacheNeighbors(addr)
-	}
-
 	d.lay = d.layout(addr)
 	if d.mbaff {
 		d.curFrame.colField[addr] = d.mbs[addr].field

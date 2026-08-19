@@ -34,44 +34,6 @@ type neighbors struct {
 	deblock bool
 }
 
-type cacheLoc struct {
-	addr int32
-	blk  uint8
-}
-
-type mbCache struct {
-	n     neighbors
-	loc   [40]cacheLoc
-	check func(*Decoder, int32)
-}
-
-func cacheIndex(x, y int) int {
-	return (y+1)*8 + x + 1
-}
-
-func (d *Decoder) cacheNeighbors(addr int32) {
-	c := &d.cache
-	c.n = d.mbNeighbors(addr)
-
-	for i := range c.loc {
-		c.loc[i].addr = mbUnavailable
-	}
-
-	for y := -1; y <= 3; y++ {
-		for x := -1; x <= 5; x++ {
-			a, blk := d.lumaBlockNeighbor(&c.n, x*4, y*4)
-			if a == curMb {
-				a = addr
-			}
-			c.loc[cacheIndex(x, y)] = cacheLoc{addr: a, blk: blk}
-		}
-	}
-
-	if c.check != nil {
-		c.check(d, addr)
-	}
-}
-
 func (d *Decoder) mbNeighbors(addr int32) neighbors {
 	return d.neighborsFor(addr, false)
 }

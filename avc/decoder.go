@@ -261,8 +261,7 @@ type Decoder struct {
 	mcB016  [16 * 16]uint16
 	mcB116  [16 * 16]uint16
 
-	sig   [64]uint8
-	cache mbCache
+	sig [64]uint8
 
 	mbPos []mbPoint
 
