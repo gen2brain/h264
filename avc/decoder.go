@@ -173,9 +173,32 @@ type Decoder struct {
 
 	noDeblock bool
 
+	*stream
+	frameDecoder
+}
+
+// stream is the state that outlives a picture: the parameter sets, the decoded
+// picture buffer and the pictures waiting to be output.
+type stream struct {
 	sps map[uint32]*SPS
 	pps map[uint32]*PPS
 
+	pending       *Picture
+	pendingParity int
+	pendingNum    int32
+
+	buf dpb
+
+	reorder []*Picture
+
+	pool picPool
+
+	out []*Picture
+}
+
+// frameDecoder is the state of one coded picture, from the parameter sets it
+// activates to the samples it writes.
+type frameDecoder struct {
 	activeSPS *SPS
 	activePPS *PPS
 
@@ -239,13 +262,12 @@ type Decoder struct {
 	pocTop int32
 	pocBot int32
 
-	pending       *Picture
-	pendingParity int
-	pendingNum    int32
-
-	buf   dpb
 	list  []refPic
 	list1 []refPic
+
+	// listScratch is where 8.4.2.1 builds a slice's lists before queueSlice
+	// takes a copy. The decode reads list and list1, which the copy owns.
+	listScratch [2][]refPic
 
 	constrainedIntra bool
 
@@ -263,12 +285,6 @@ type Decoder struct {
 
 	implicit [3][32][32]int16
 
-	reorder []*Picture
-
-	pool picPool
-
-	out []*Picture
-
 	curHeader SliceHeader
 
 	mc      mcScratch
@@ -285,14 +301,50 @@ type Decoder struct {
 
 	cb getBits
 	ca cabac
+
+	jobs        []sliceJob
+	ranJobs     int
+	deferSlices bool
+}
+
+// sliceJob is one slice held until its picture is complete. What it carries is
+// what the data decode reads and a later slice header would overwrite: the
+// reference lists and the co-located picture, which depend on the state of the
+// decoded picture buffer at the moment the slice arrived.
+type sliceJob struct {
+	nalType NALType
+	refIDC  uint8
+
+	// data is the slice's bitstream, in buf when the job outlives the call
+	// that queued it and pointing at the caller's own bytes when it does not.
+	data []byte
+	buf  []byte
+
+	h   SliceHeader
+	sps *SPS
+	pps *PPS
+
+	plane   int
+	sliceID uint16
+
+	list  []refPic
+	list1 []refPic
+
+	col      colocated
+	colShort bool
+}
+
+// init brings up the state a zero Decoder does not have.
+func (d *Decoder) init() {
+	if d.stream == nil {
+		d.stream = &stream{sps: map[uint32]*SPS{}, pps: map[uint32]*PPS{}}
+	}
+
 }
 
 // DecodeNAL feeds one NAL unit and returns the pictures it completes.
 func (d *Decoder) DecodeNAL(nal NALUnit) ([]*Picture, error) {
-	if d.sps == nil {
-		d.sps = map[uint32]*SPS{}
-		d.pps = map[uint32]*PPS{}
-	}
+	d.init()
 
 	d.out = d.out[:0]
 
@@ -330,8 +382,12 @@ func (d *Decoder) DecodeNAL(nal NALUnit) ([]*Picture, error) {
 
 // Flush returns the pictures the decoder is still holding.
 func (d *Decoder) Flush() []*Picture {
+	d.init()
+
 	d.out = d.out[:0]
-	d.finishPicture()
+
+	_ = d.finishPicture()
+
 	d.dropPending()
 	d.drain()
 
@@ -488,7 +544,9 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 	}
 
 	if start {
-		d.finishPicture()
+		if err := d.finishPicture(); err != nil {
+			return err
+		}
 
 		if idr {
 			d.dropPending()
@@ -526,57 +584,45 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 
 		var err error
 
+		l0, l1 := &d.listScratch[0], &d.listScratch[1]
+
 		if h.SliceType == SliceB {
-			d.list, d.list1 = d.buf.buildListB(d.list, d.list1, d.curPOC, d.fieldPic, d.bottom)
+			*l0, *l1 = d.buf.buildListB(*l0, *l1, d.curPOC, d.fieldPic, d.bottom)
 		} else {
-			d.list = d.buf.buildListP(d.list, d.fieldPic, d.bottom)
-			d.list1 = d.list1[:0]
+			*l0 = d.buf.buildListP(*l0, d.fieldPic, d.bottom)
+			*l1 = (*l1)[:0]
 		}
 
-		d.list, err = d.buf.modifyList(d.list, h.RefPicListModL0,
+		*l0, err = d.buf.modifyList(*l0, h.RefPicListModL0,
 			int(h.NumRefIdxL0ActiveMinus1)+1, currPicNum, maxPicNum, d.fieldPic, d.bottom)
 		if err != nil {
 			return err
 		}
 
-		d.planeList(d.list)
+		d.planeList(*l0)
 
 		if h.SliceType == SliceB {
-			d.list1, err = d.buf.modifyList(d.list1, h.RefPicListModL1,
+			*l1, err = d.buf.modifyList(*l1, h.RefPicListModL1,
 				int(h.NumRefIdxL1ActiveMinus1)+1, currPicNum, maxPicNum, d.fieldPic, d.bottom)
 			if err != nil {
 				return err
 			}
 
-			d.planeList(d.list1)
+			d.planeList(*l1)
 
-			if len(d.list1) == 0 || d.list1[0].pic == nil {
+			if len(*l1) == 0 || (*l1)[0].pic == nil {
 				return errInvalidf("B slice with no backward reference")
 			}
 
-			d.setColocated(d.list1[0])
-
-			d.direct8x8 = sps.Direct8x8Inference
-			d.directSpatialMV = h.DirectSpatialMvPred
-			d.bipredIDC = pps.WeightedBipredIDC
-			d.weighted = pps.WeightedBipredIDC == 1
-		} else {
-			d.bipredIDC = 0
-			d.weighted = pps.WeightedPred
+			d.setColocated((*l1)[0])
 		}
 
-		if len(d.list) == 0 {
+		if len(*l0) == 0 {
 			return errInvalidf("inter slice with no reference pictures")
 		}
-
-		d.weightL0 = h.WeightL0
-		d.weightL1 = h.WeightL1
-		d.lumaDenom = h.LumaLog2WeightDenom
-		d.chromaDenom = h.ChromaLog2WeightDenom
-
-		if d.bipredIDC == 2 {
-			d.implicit = [3][32][32]int16{}
-		}
+	} else {
+		d.listScratch[0] = d.listScratch[0][:0]
+		d.listScratch[1] = d.listScratch[1][:0]
 	}
 
 	d.sliceID = uint16(len(d.slices))
@@ -587,15 +633,109 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 		chromaOff:   [2]int32{pps.ChromaQpIndexOffset, pps.SecondChromaQpIndexOffset},
 	})
 
-	if pps.EntropyCodingMode {
-		err = d.decodeSliceDataCABAC(nal, h)
+	d.savePlane()
+	d.queueSlice(nal, h, sps, pps)
+
+	return d.runSlices()
+}
+
+// queueSlice holds a slice for its picture's decode. The bitstream is copied
+// because the caller owns what it handed to [Decoder.DecodeNAL] and a picture
+// spans several calls.
+func (d *Decoder) queueSlice(nal NALUnit, h *SliceHeader, sps *SPS, pps *PPS) {
+	n := len(d.jobs)
+
+	if n < cap(d.jobs) {
+		d.jobs = d.jobs[:n+1]
 	} else {
-		err = d.decodeSliceDataCAVLC(nal, h)
+		d.jobs = append(d.jobs, sliceJob{})
 	}
 
-	d.savePlane()
+	j := &d.jobs[n]
 
-	return err
+	list, list1, buf := j.list[:0], j.list1[:0], j.buf[:0]
+
+	*j = sliceJob{
+		nalType:  nal.Type,
+		refIDC:   nal.RefIDC,
+		data:     nal.RBSP,
+		buf:      buf,
+		h:        *h,
+		sps:      sps,
+		pps:      pps,
+		plane:    d.plane,
+		sliceID:  d.sliceID,
+		col:      d.col,
+		colShort: d.colShort,
+		list:     append(list, d.listScratch[0]...),
+		list1:    append(list1, d.listScratch[1]...),
+	}
+
+	if d.deferSlices {
+		j.buf = append(j.buf, nal.RBSP...)
+		j.data = j.buf
+	}
+}
+
+// runSlices decodes the slices queued since it last ran, which 7.3.4 orders.
+func (d *Decoder) runSlices() error {
+	for d.ranJobs < len(d.jobs) {
+		j := &d.jobs[d.ranJobs]
+		d.ranJobs++
+
+		nal := NALUnit{Type: j.nalType, RefIDC: j.refIDC, RBSP: j.data}
+
+		d.applySlice(j)
+
+		var err error
+
+		if j.pps.EntropyCodingMode {
+			err = d.decodeSliceDataCABAC(nal, &j.h)
+		} else {
+			err = d.decodeSliceDataCAVLC(nal, &j.h)
+		}
+
+		d.savePlane()
+
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// applySlice restores what queueSlice held and derives the rest again.
+func (d *Decoder) applySlice(j *sliceJob) {
+	d.selectPlane(j.plane)
+
+	d.sliceID = j.sliceID
+	d.list, d.list1 = j.list, j.list1
+	d.col, d.colShort = j.col, j.colShort
+
+	d.activeSPS, d.activePPS = j.sps, j.pps
+	d.constrainedIntra = j.pps.ConstrainedIntraPred
+
+	if j.h.SliceType == SliceI {
+		return
+	}
+
+	if j.h.SliceType == SliceB {
+		d.direct8x8 = j.sps.Direct8x8Inference
+		d.directSpatialMV = j.h.DirectSpatialMvPred
+		d.bipredIDC = j.pps.WeightedBipredIDC
+		d.weighted = j.pps.WeightedBipredIDC == 1
+	} else {
+		d.bipredIDC = 0
+		d.weighted = j.pps.WeightedPred
+	}
+
+	d.weightL0, d.weightL1 = j.h.WeightL0, j.h.WeightL1
+	d.lumaDenom, d.chromaDenom = j.h.LumaLog2WeightDenom, j.h.ChromaLog2WeightDenom
+
+	if d.bipredIDC == 2 {
+		d.implicit = [3][32][32]int16{}
+	}
 }
 
 // deblockPlanes runs 8.7 over each colour plane.
@@ -739,6 +879,7 @@ func (d *Decoder) startPicture(s *SPS, h *SliceHeader, idr bool, refIDC uint8) {
 	}
 
 	d.planesSeen = 0
+	d.jobs, d.ranJobs = d.jobs[:0], 0
 
 	planes := 1
 	if d.separate {
@@ -793,12 +934,14 @@ func (d *Decoder) dropPending() {
 	}
 }
 
-func (d *Decoder) finishPicture() {
+func (d *Decoder) finishPicture() error {
 	if d.cur == nil {
-		return
+		return nil
 	}
 
-	if !d.noDeblock {
+	err := d.runSlices()
+
+	if err == nil && !d.noDeblock {
 		d.deblockPlanes()
 	}
 
@@ -862,7 +1005,7 @@ func (d *Decoder) finishPicture() {
 		d.pendingParity = bottom
 		d.pendingNum = frameNum
 
-		return
+		return err
 	}
 
 	d.reorder = append(d.reorder, frame)
@@ -870,6 +1013,8 @@ func (d *Decoder) finishPicture() {
 	for len(d.reorder) > d.maxReorder() {
 		d.bump()
 	}
+
+	return err
 }
 
 // markCurrent is 8.2.5.1.
