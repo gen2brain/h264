@@ -58,7 +58,7 @@ func (d *Decoder) refEntry(tmp *refPic, list int, idx int8) *refPic {
 	}
 
 	i := int(idx) / 2
-	if i < 0 || i >= len(l) || l[i].frame == nil {
+	if i < 0 || i >= len(l) || l[i].id == 0 {
 		*tmp = refPic{}
 
 		return tmp
@@ -69,7 +69,7 @@ func (d *Decoder) refEntry(tmp *refPic, list int, idx int8) *refPic {
 		parity = 1 - parity
 	}
 
-	*tmp = fieldRefPic(l[i].frame, parity, d.mbParity)
+	*tmp = l[i].asField(parity, d.mbParity)
 
 	return tmp
 }
@@ -215,7 +215,7 @@ func (d *Decoder) predictPartWide(addr int32, x, y, w, h int, m mvInfo) {
 		if have1 {
 			list, r = 1, r1
 		}
-		d.motionCompensateWide(r, x, y, w, h, m.mv[list], m.refIdx[list], list)
+		d.motionCompensate(r, x, y, w, h, m.mv[list], m.refIdx[list], list)
 		return
 	}
 	d.waitRef(r0, y, h, m.mv[0][1])

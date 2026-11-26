@@ -62,8 +62,11 @@ func (e *dpbEntry) framePOC() int32 {
 }
 
 type refPic struct {
-	pic   *Picture
-	frame *dpbEntry
+	pic *Picture
+
+	frame *Picture
+
+	id int32
 
 	poc     int32
 	picNum  int32
@@ -71,33 +74,66 @@ type refPic struct {
 	longNum int32
 	status  int
 	parity  int
+
+	fields [2]fieldRef
+}
+
+func (r refPic) asField(p, bottom int) refPic {
+	longNum := 2 * r.longIdx
+	if p == bottom {
+		longNum++
+	}
+
+	var pic *Picture
+	if r.frame != nil {
+		pic = r.frame.field(p)
+	}
+
+	return refPic{
+		pic:     pic,
+		frame:   r.frame,
+		id:      r.id,
+		poc:     r.fields[p].poc,
+		picNum:  r.fields[p].picNum,
+		longIdx: r.longIdx,
+		longNum: longNum,
+		status:  r.fields[p].status,
+		parity:  p,
+	}
 }
 
 // ident names the frame store and field a list entry predicts from.
 func (r refPic) ident() int32 {
-	if r.frame == nil {
+	if r.id == 0 {
 		return 0
 	}
 
-	return r.frame.id*4 + int32(r.parity) + 2
+	return r.id*4 + int32(r.parity) + 2
 }
 
 func identFrame(v int32) int32 { return v / 4 }
 
 func (r refPic) same(o refPic) bool {
-	return r.frame == o.frame && r.parity == o.parity
+	return r.id == o.id && r.parity == o.parity
 }
 
 func frameRef(e *dpbEntry) refPic {
-	return refPic{
-		pic: e.pic, frame: e,
+	r := refPic{
+		pic:   e.pic,
+		frame: e.pic,
+		id:    e.id,
+
 		poc:     e.framePOC(),
 		picNum:  e.frameNumWrap,
 		longIdx: e.longIdx,
 		longNum: e.longIdx,
 		status:  e.frameStatus(),
 		parity:  parFrame,
+
+		fields: e.field,
 	}
+
+	return r
 }
 
 func fieldRefPic(e *dpbEntry, p, bottom int) refPic {
@@ -113,7 +149,10 @@ func fieldRefPic(e *dpbEntry, p, bottom int) refPic {
 	}
 
 	return refPic{
-		pic: pic, frame: e,
+		pic:   pic,
+		frame: e.pic,
+		id:    e.id,
+
 		poc:     e.field[p].poc,
 		picNum:  e.field[p].picNum,
 		longIdx: e.longIdx,
@@ -542,7 +581,7 @@ func insertRef(list []refPic, e refPic, refIdx *int, num int) []refPic {
 	n := *refIdx
 
 	for i := *refIdx; i < len(list); i++ {
-		if list[i].frame != nil && !list[i].same(e) {
+		if list[i].id != 0 && !list[i].same(e) {
 			list[n] = list[i]
 			n++
 		}

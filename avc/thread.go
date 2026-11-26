@@ -12,6 +12,8 @@ import (
 type progress struct {
 	rows [2]atomic.Int64
 
+	decoded [2]atomic.Int64
+
 	mu   sync.Mutex
 	cond *sync.Cond
 
@@ -30,23 +32,31 @@ func newProgress() *progress {
 // publish records that every row below rows is final for one parity, or for
 // both when the picture is coded as a frame.
 func (p *progress) publish(parity, rows int) {
+	p.raise(&p.rows, parity, rows)
+}
+
+func (p *progress) publishDecoded(parity, rows int) {
+	p.raise(&p.decoded, parity, rows)
+}
+
+func (p *progress) raise(c *[2]atomic.Int64, parity, rows int) {
 	p.mu.Lock()
 
 	switch parity {
 	case parFrame:
-		p.raise(0, rows)
-		p.raise(1, rows)
+		raise(&c[0], rows)
+		raise(&c[1], rows)
 	default:
-		p.raise(parity, rows)
+		raise(&c[parity], rows)
 	}
 
 	p.mu.Unlock()
 	p.cond.Broadcast()
 }
 
-func (p *progress) raise(slot, rows int) {
-	if int64(rows) > p.rows[slot].Load() {
-		p.rows[slot].Store(int64(rows))
+func raise(c *atomic.Int64, rows int) {
+	if int64(rows) > c.Load() {
+		c.Store(int64(rows))
 	}
 }
 
@@ -62,14 +72,22 @@ func (p *progress) fail() {
 // await blocks until one parity has reached rows, reporting false when the
 // picture failed and the rows will never come.
 func (p *progress) await(slot, rows int) bool {
-	if p.rows[slot].Load() >= int64(rows) {
+	return p.awaitOn(&p.rows[slot], rows)
+}
+
+func (p *progress) awaitDecoded(slot, rows int) bool {
+	return p.awaitOn(&p.decoded[slot], rows)
+}
+
+func (p *progress) awaitOn(c *atomic.Int64, rows int) bool {
+	if c.Load() >= int64(rows) {
 		return true
 	}
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	for p.rows[slot].Load() < int64(rows) && !p.bad {
+	for c.Load() < int64(rows) && !p.bad {
 		p.cond.Wait()
 	}
 
@@ -91,10 +109,16 @@ func (d *Decoder) awaitRef(r *refPic, y, h int, mvy int16) {
 		return
 	}
 
-	rows := d.lay.y + y + h + int(mvy>>2) + 3
+	rows := max(d.lay.y+y+h+int(mvy>>2)+3, 2)
 
 	if r.parity != parFrame {
-		if !r.pic.prog.await(r.parity, 2*rows) {
+		rows *= 2
+	}
+
+	rows = d.clampRows(rows)
+
+	if r.parity != parFrame {
+		if !r.pic.prog.await(r.parity, rows) {
 			d.badRef = true
 		}
 
@@ -108,6 +132,98 @@ func (d *Decoder) awaitRef(r *refPic, y, h int, mvy int16) {
 	}
 }
 
+type frameBufs struct {
+	planeState [3]planeLayer
+	mbPos      []mbPoint
+	jobs       []sliceJob
+}
+
+func (d *Decoder) takeBufs() {
+	if d.planeState[0].mbs != nil {
+		return
+	}
+
+	d.mu.Lock()
+
+	if n := len(d.freeBufs); n > 0 {
+		b := d.freeBufs[n-1]
+		d.freeBufs = d.freeBufs[:n-1]
+		d.mu.Unlock()
+
+		d.planeState, d.mbPos, d.jobs = b.planeState, b.mbPos, b.jobs
+
+		return
+	}
+
+	d.mu.Unlock()
+
+	d.planeState, d.mbPos, d.jobs = [3]planeLayer{}, nil, nil
+}
+
+func (d *Decoder) dropBufs() frameBufs {
+	b := frameBufs{planeState: d.planeState, mbPos: d.mbPos, jobs: d.jobs}
+
+	d.planeState, d.mbPos, d.jobs = [3]planeLayer{}, nil, nil
+	d.mbs, d.mvd, d.slices = nil, nil, nil
+
+	return b
+}
+
+func (s *stream) putBufs(b frameBufs) {
+	for i := range b.jobs {
+		b.jobs[i].sps, b.jobs[i].pps = nil, nil
+		b.jobs[i].col = colocated{}
+		b.jobs[i].h = SliceHeader{}
+		clear(b.jobs[i].list)
+		clear(b.jobs[i].list1)
+	}
+
+	s.mu.Lock()
+
+	if len(s.freeBufs) < 8 {
+		s.freeBufs = append(s.freeBufs, b)
+	}
+
+	s.mu.Unlock()
+}
+
+func (d *Decoder) clampRows(rows int) int {
+	return min(rows, int(d.frameMbHeight)*16)
+}
+
+func (d *Decoder) waitCol(addr int32) {
+	if !d.waiting || d.col.pic == nil || d.col.pic.prog == nil {
+		return
+	}
+
+	if d.col.pic == d.cur {
+		return
+	}
+
+	p := d.col.pic.prog
+
+	rows := d.clampRows(d.frameRow(addr, 15) + 17)
+
+	parity := d.col.parity
+	if d.col.pic.fieldCoded && d.mbaff && d.mbs[addr].field {
+		parity = int(addr % 2)
+	}
+
+	if parity != parFrame {
+		if !p.awaitDecoded(parity, rows) {
+			d.badRef = true
+		}
+
+		return
+	}
+
+	for slot := range 2 {
+		if !p.awaitDecoded(slot, rows) {
+			d.badRef = true
+		}
+	}
+}
+
 // workers is how many pictures may decode at once. Zero means GOMAXPROCS.
 func (d *Decoder) workers() int {
 	if d.Threads == 0 {
@@ -115,4 +231,114 @@ func (d *Decoder) workers() int {
 	}
 
 	return max(d.Threads, 1)
+}
+
+func (d *Decoder) decodeFrame() error {
+	err := d.runSlices()
+
+	if err == nil && !d.noDeblock {
+		d.filterRest()
+	}
+
+	if err == nil && d.badRef {
+		err = errInvalidf("a reference picture failed to decode")
+	}
+
+	if p := d.curFrame.prog; p != nil && err == nil {
+		parity := parFrame
+		if d.fieldPic {
+			parity = d.bottom
+		}
+
+		p.publish(parity, progressDone)
+	}
+
+	return err
+}
+
+func (d *Decoder) dispatch() error {
+	if !d.deferSlices {
+		return d.decodeFrame()
+	}
+
+	d.holdRefs()
+
+	w := *d
+	w.bufs = d.dropBufs()
+
+	d.sem <- struct{}{}
+	d.wg.Add(1)
+
+	go func() {
+		defer d.wg.Done()
+		defer func() { <-d.sem }()
+
+		if err := w.decodeFrame(); err != nil {
+			w.curFrame.prog.fail()
+			w.stream.setFailed(err)
+		}
+
+		w.releaseRefs()
+		w.stream.putBufs(w.bufs)
+	}()
+
+	return nil
+}
+
+func (s *stream) setFailed(err error) {
+	s.mu.Lock()
+
+	if s.failed == nil {
+		s.failed = err
+	}
+
+	s.mu.Unlock()
+}
+
+func (s *stream) takeFailed() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	err := s.failed
+	s.failed = nil
+
+	return err
+}
+
+func (d *Decoder) holdRefs() {
+	for i := range d.jobs {
+		j := &d.jobs[i]
+
+		for _, r := range j.list {
+			r.frame.acquire()
+		}
+
+		for _, r := range j.list1 {
+			r.frame.acquire()
+		}
+	}
+}
+
+func (d *Decoder) releaseRefs() {
+	for i := range d.bufs.jobs {
+		j := &d.bufs.jobs[i]
+
+		for _, r := range j.list {
+			r.frame.release()
+		}
+
+		for _, r := range j.list1 {
+			r.frame.release()
+		}
+	}
+}
+
+func (d *Decoder) awaitPicture(p *Picture) {
+	if p == nil || p.prog == nil {
+		return
+	}
+
+	for slot := range 2 {
+		p.prog.await(slot, progressDone)
+	}
 }

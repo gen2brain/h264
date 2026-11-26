@@ -18,12 +18,12 @@ func (d *Decoder) setColocated(r refPic) {
 	d.col = colocated{}
 	d.colShort = r.status == refShortTerm
 
-	e := r.frame
-	if e == nil || e.pic == nil {
+	if r.id == 0 || r.frame == nil {
 		return
 	}
 
-	frame := e.pic
+	frame := r.frame
+
 	if d.separate {
 		frame = frame.plane(d.plane)
 	}
@@ -34,7 +34,7 @@ func (d *Decoder) setColocated(r refPic) {
 	// nearer, and the bottom when they are equally near.
 	if !d.fieldPic && (frame.fieldCoded || frame.pairCoded) {
 		parity = parBot
-		if abs32(e.field[parTop].poc-d.curPOC) < abs32(e.field[parBot].poc-d.curPOC) {
+		if abs32(r.fields[parTop].poc-d.curPOC) < abs32(r.fields[parBot].poc-d.curPOC) {
 			parity = parTop
 		}
 	}
@@ -229,6 +229,8 @@ func (d *Decoder) colZero(addr int32, x, y int) bool {
 
 // directSpatial is 8.4.1.2.2 applied over one region of the macroblock.
 func (d *Decoder) directSpatial(addr int32, n *neighbors, x, y, w, h int) {
+	d.waitCol(addr)
+
 	refIdx, mv, zero := d.spatialDirectBase(n, addr)
 
 	// direct_8x8_inference_flag makes colZero read the corner of each 8x8, so
@@ -271,6 +273,8 @@ func (d *Decoder) directSpatial(addr int32, n *neighbors, x, y, w, h int) {
 
 // directTemporal is 8.4.1.2.3.
 func (d *Decoder) directTemporal(addr int32, x, y, w, h int) {
+	d.waitCol(addr)
+
 	step := 4
 	if d.direct8x8 {
 		step = 8
@@ -380,17 +384,17 @@ func (d *Decoder) listIndexOf(addr int32, list int, ref int32) int8 {
 
 	for i := range d.refListLen(list) {
 		e := d.refEntry(&tmp, list, int8(i))
-		if e.frame == nil || e.pic == nil {
+		if e.id == 0 || e.pic == nil {
 			continue
 		}
 
 		switch d.colMode(addr) {
 		case colFrmToFld:
-			if e.frame.id == frame && e.parity == parity {
+			if e.id == frame && e.parity == parity {
 				return int8(i)
 			}
 		case colFldToFrm:
-			if e.frame.id == frame {
+			if e.id == frame {
 				return int8(i)
 			}
 		default:

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 func planarYUV(p *Picture) []byte {
@@ -159,14 +160,22 @@ func decodeStreamFmt(data []byte) ([]byte, string, error) {
 	return decodeStreamAs(data, "")
 }
 
-func decodeStreamAs(data []byte, format string) (out []byte, pixFmt string, err error) {
+func decodeStreamAs(data []byte, format string) ([]byte, string, error) {
+	return decodeStreamWith(data, format, 0)
+}
+
+func decodeStreamWith(data []byte, format string, threads int) ([]byte, string, error) {
+	return decodeNALsWith(SplitAnnexB(data), format, threads)
+}
+
+func decodeNALsWith(nals []NALUnit, format string, threads int) (out []byte, pixFmt string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panic: %v", r)
 		}
 	}()
 
-	var d Decoder
+	d := Decoder{Threads: threads}
 
 	add := func(p *Picture) {
 		if pixFmt == "" {
@@ -176,7 +185,7 @@ func decodeStreamAs(data []byte, format string) (out []byte, pixFmt string, err 
 		out = append(out, planarAs(p, format)...)
 	}
 
-	for _, nal := range SplitAnnexB(data) {
+	for _, nal := range nals {
 		pics, err := d.DecodeNAL(nal)
 		if err != nil {
 			return out, pixFmt, err
@@ -586,6 +595,76 @@ func TestSeedCorpus(t *testing.T) {
 
 			if got := hex.EncodeToString(hashOf(out)); got != sum {
 				t.Errorf("md5 %s, want %s", got, sum)
+			}
+		})
+	}
+}
+
+func TestUnpairedField(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "paff_mbaff_b.264"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var nals []NALUnit
+
+	slices := 0
+
+	for _, n := range SplitAnnexB(data) {
+		if n.Type.IsVCL() {
+			slices++
+			if slices == 5 {
+				continue
+			}
+		}
+
+		nals = append(nals, n)
+	}
+
+	serial, _, serr := decodeNALsWith(nals, "", 1)
+	if serr != nil {
+		t.Fatal(serr)
+	}
+
+	done := make(chan []byte, 1)
+
+	go func() {
+		out, _, _ := decodeNALsWith(nals, "", 4)
+		done <- out
+	}()
+
+	select {
+	case out := <-done:
+		if !bytes.Equal(out, serial) {
+			t.Fatalf("output differs from serial at byte %d", firstDiff(out, serial))
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("a frame with one field never completes")
+	}
+}
+
+func TestSeedThreads(t *testing.T) {
+	for _, path := range seedStreams(t) {
+		name := filepath.Base(path)
+
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			serial, _, serr := decodeStreamWith(data, "", 1)
+
+			for _, n := range []int{2, 4, 8} {
+				out, _, err := decodeStreamWith(data, "", n)
+
+				if (err == nil) != (serr == nil) {
+					t.Fatalf("%d threads: error %v, serial %v", n, err, serr)
+				}
+
+				if !bytes.Equal(out, serial) {
+					t.Fatalf("%d threads: output differs from serial at byte %d", n, firstDiff(out, serial))
+				}
 			}
 		})
 	}

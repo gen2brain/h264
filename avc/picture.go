@@ -1,5 +1,10 @@
 package avc
 
+import (
+	"sync"
+	"sync/atomic"
+)
+
 type pixel interface{ ~uint8 | ~uint16 }
 
 // Picture is one decoded picture. Planes hold either 8-bit or 16-bit samples
@@ -42,6 +47,7 @@ type Picture struct {
 	separate bool
 
 	pool *picPool
+
 	refs int32
 
 	// prog is how much of this picture a later one may read, shared by every
@@ -82,6 +88,21 @@ func (p *Picture) plane(id int) *Picture {
 	p.views[id] = v
 
 	return v
+}
+
+func (p *Picture) buildViews() {
+	if p.separate || p.ChromaFormat == 3 {
+		for id := range p.views {
+			v := p.plane(id)
+			v.prog = p.prog
+
+			v.field(parTop).prog = p.prog
+			v.field(parBot).prog = p.prog
+		}
+	}
+
+	p.field(parTop).prog = p.prog
+	p.field(parBot).prog = p.prog
 }
 
 // field is one field of a frame, sharing its samples through a doubled stride.
@@ -133,17 +154,16 @@ func (p *Picture) Release() {
 
 func (p *Picture) acquire() {
 	if p != nil {
-		p.refs++
+		atomic.AddInt32(&p.refs, 1)
 	}
 }
 
 func (p *Picture) release() {
-	if p == nil || p.refs == 0 {
+	if p == nil || atomic.LoadInt32(&p.refs) == 0 {
 		return
 	}
 
-	p.refs--
-	if p.refs > 0 {
+	if atomic.AddInt32(&p.refs, -1) > 0 {
 		return
 	}
 
@@ -201,12 +221,20 @@ type picBufs struct {
 }
 
 type picPool struct {
+	mu   sync.Mutex
 	geom picGeom
 	free []picBufs
 }
 
 func (p *picPool) put(g picGeom, b picBufs) {
-	if p == nil || g != p.geom || len(p.free) >= 32 {
+	if p == nil {
+		return
+	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if g != p.geom || len(p.free) >= 32 {
 		return
 	}
 
@@ -214,6 +242,9 @@ func (p *picPool) put(g picGeom, b picBufs) {
 }
 
 func (p *picPool) get(g picGeom) picBufs {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
 	if p.geom != g {
 		p.geom = g
 		p.free = p.free[:0]
@@ -279,9 +310,10 @@ func (d *Decoder) newPicture(s *SPS) *Picture {
 		WidthC:       wc,
 		HeightC:      hc,
 		pool:         &d.pool,
-		refs:         1,
 		separate:     s.SeparateColourPlane,
 	}
+
+	p.refs = 1
 
 	if s.FrameCropping {
 		p.CropX = int(s.SubWidthC() * s.CropLeft)

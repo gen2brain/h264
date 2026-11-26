@@ -105,6 +105,11 @@ func BenchmarkCorpus(b *testing.B) {
 
 	b.Logf("%d streams, %.1f Mpixel per pass", len(streams), float64(pixels)/1e6)
 
+	b.Run("serial", func(b *testing.B) { benchCorpus(b, streams, pixels, 1) })
+	b.Run("threaded", func(b *testing.B) { benchCorpus(b, streams, pixels, 0) })
+}
+
+func benchCorpus(b *testing.B, streams [][]byte, pixels int64, threads int) {
 	var done int64
 
 	b.ReportAllocs()
@@ -112,7 +117,7 @@ func BenchmarkCorpus(b *testing.B) {
 
 	for b.Loop() {
 		for _, data := range streams {
-			var d Decoder
+			d := Decoder{Threads: threads}
 
 			for _, nal := range SplitAnnexB(data) {
 				out, _ := d.DecodeNAL(nal)
@@ -172,7 +177,7 @@ func benchData(b *testing.B, data []byte) {
 	b.ResetTimer()
 
 	for b.Loop() {
-		var d Decoder
+		d := Decoder{Threads: 1}
 
 		for _, nal := range nals {
 			out, err := d.DecodeNAL(nal)

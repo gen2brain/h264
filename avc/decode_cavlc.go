@@ -1081,11 +1081,11 @@ func (d *Decoder) refIdent(idx int8, list int) int32 {
 	}
 
 	r := &l[idx]
-	if r.frame == nil {
+	if r.id == 0 {
 		return 0
 	}
 
-	return r.frame.id*4 + int32(r.parity) + 2
+	return r.id*4 + int32(r.parity) + 2
 }
 
 func (d *Decoder) refPOC(idx int8, list int) int32 {

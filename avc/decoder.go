@@ -54,12 +54,24 @@ partitioning, and the multiview and scalable extensions.
 [Decoder.SizeLimit] bounds the luma sample count a sequence parameter set may
 allocate, so that a malformed stream cannot ask for an unbounded picture. Zero
 selects 2^25 samples.
+
+# Threading
+
+[Decoder.Threads] bounds the pictures decoded at once. Zero means GOMAXPROCS
+and one decodes serially. Each picture decodes on a goroutine of its own while
+the next one is parsed, and waits only for the rows of its references it reads.
+
+Decoding ahead costs latency: [Decoder.DecodeNAL] holds back up to Threads-1
+more pictures than the stream's reorder depth, and an error in a picture decoded
+in the background is returned by a later call. A caller that needs each picture
+the moment it is complete sets Threads to one.
 */
 package avc
 
 import (
 	"errors"
 	"fmt"
+	"sync"
 )
 
 var (
@@ -171,9 +183,7 @@ type Decoder struct {
 	// allocate. Zero selects 2^25.
 	SizeLimit int
 
-	// Threads bounds the pictures that may decode at once. Zero means
-	// GOMAXPROCS and one decodes serially. It is read when a picture starts,
-	// so changing it mid-stream takes effect at the next one.
+	// Threads bounds the pictures decoded at once: zero is GOMAXPROCS, one is serial.
 	Threads int
 
 	noDeblock bool
@@ -199,6 +209,12 @@ type stream struct {
 	pool picPool
 
 	out []*Picture
+
+	mu       sync.Mutex
+	freeBufs []frameBufs
+	sem      chan struct{}
+	wg       sync.WaitGroup
+	failed   error
 }
 
 // frameDecoder is the state of one coded picture, from the parameter sets it
@@ -313,9 +329,14 @@ type frameDecoder struct {
 
 	filtered   int32
 	filterStep int32
+	decoded    int32
+	rowStep    int32
+	nextRow    int32
 
 	badRef  bool
 	waiting bool
+
+	bufs frameBufs
 }
 
 // sliceJob is one slice held until its picture is complete. What it carries is
@@ -402,6 +423,8 @@ func (d *Decoder) Flush() []*Picture {
 	d.dropPending()
 	d.drain()
 
+	d.wg.Wait()
+
 	return d.out
 }
 
@@ -470,35 +493,6 @@ func (d *Decoder) activate(s *SPS, p *PPS) error {
 
 	d.separate = s.SeparateColourPlane
 
-	planes := 1
-	if d.separate {
-		planes = 3
-	}
-
-	n := w * h
-
-	for i := range d.planeState[:planes] {
-		l := &d.planeState[i]
-
-		if cap(l.mbs) < n {
-			l.mbs = make([]mbInfo, n)
-			l.mvd = make([]int16, n*64)
-		} else {
-			l.mbs = l.mbs[:n]
-			l.mvd = l.mvd[:n*64]
-		}
-	}
-
-	if cap(d.mbPos) < n {
-		d.mbPos = make([]mbPoint, n)
-	} else {
-		d.mbPos = d.mbPos[:n]
-	}
-
-	for i := range d.mbPos {
-		d.mbPos[i] = mbPoint{col: int32(i % w), row: int32(i / w)}
-	}
-
 	d.buf.maxRefFrames = max(int(s.MaxNumRefFrames), 1)
 
 	d.scale.build(&p.Scaling)
@@ -556,6 +550,10 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 
 	if start {
 		if err := d.finishPicture(); err != nil {
+			return err
+		}
+
+		if err := d.takeFailed(); err != nil {
 			return err
 		}
 
@@ -646,6 +644,10 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 
 	d.savePlane()
 	d.queueSlice(nal, h, sps, pps)
+
+	if d.deferSlices {
+		return nil
+	}
 
 	return d.runSlices()
 }
@@ -756,6 +758,15 @@ func (d *Decoder) applySlice(j *sliceJob) {
 // one row and one macroblock. A whole row goes at once, because filtering a
 // macroblock at a time costs more in locality than the finer progress is worth.
 func (d *Decoder) filterRow(addr int32) {
+	if addr < d.nextRow {
+		return
+	}
+
+	d.nextRow = addr + d.rowStep
+	d.decoded = addr
+
+	d.publishDecoded()
+
 	end := addr - d.filterStep - 1
 
 	if end-d.filtered < d.filterStep {
@@ -771,32 +782,36 @@ func (d *Decoder) filterRow(addr int32) {
 // publish records the rows 8.7 has finished, which is what a later picture
 // waits on before it reads them.
 func (d *Decoder) publish() {
-	p := d.curFrame.prog
-	if p == nil {
-		return
-	}
+	if p := d.curFrame.prog; p != nil {
+		parity, rows := d.frameRows(d.filtered)
 
-	rows := int(d.filtered/d.filterStepRow()) * 16
-	if d.mbaff {
-		rows *= 2
-	}
+		margin := 3
+		if d.mbaff || d.fieldPic {
+			margin = 6
+		}
 
-	parity := parFrame
-	if d.fieldPic {
-		parity = d.bottom
-		rows *= 2
+		p.publish(parity, max(rows-margin, 0))
 	}
-
-	p.publish(parity, rows)
 }
 
-// filterStepRow is the macroblock addresses one row of the coded picture holds.
-func (d *Decoder) filterStepRow() int32 {
+func (d *Decoder) publishDecoded() {
+	if p := d.curFrame.prog; p != nil {
+		parity, rows := d.frameRows(d.decoded)
+		p.publishDecoded(parity, rows)
+	}
+}
+
+func (d *Decoder) frameRows(addr int32) (int, int) {
+	rows := int(addr/d.rowStep) * 16
 	if d.mbaff {
-		return 2 * d.mbWidth
+		rows *= 2
 	}
 
-	return d.mbWidth
+	if !d.fieldPic {
+		return parFrame, rows
+	}
+
+	return d.bottom, 2 * rows
 }
 
 // filterRest runs 8.7 over what filterRow has left, which is a picture whose
@@ -811,15 +826,6 @@ func (d *Decoder) filterRest() {
 	if end := d.mbWidth * d.mbHeight; end > d.filtered {
 		d.deblockRange(d.slices, d.filtered, end)
 		d.filtered = end
-	}
-
-	if p := d.curFrame.prog; p != nil {
-		parity := parFrame
-		if d.fieldPic {
-			parity = d.bottom
-		}
-
-		p.publish(parity, progressDone)
 	}
 }
 
@@ -929,7 +935,43 @@ func (d *Decoder) useFieldMB(field bool) {
 	d.scan4x4, d.scan8x8, d.mbField, d.mvLimit = &zigzag4x4, &zigzag8x8, 0, 4
 }
 
+func (d *Decoder) sizeBufs() {
+	d.takeBufs()
+
+	planes := 1
+	if d.separate {
+		planes = 3
+	}
+
+	n := int(d.mbWidth * d.frameMbHeight)
+
+	for i := range d.planeState[:planes] {
+		l := &d.planeState[i]
+
+		if cap(l.mbs) < n {
+			l.mbs = make([]mbInfo, n)
+			l.mvd = make([]int16, n*64)
+		} else {
+			l.mbs = l.mbs[:n]
+			l.mvd = l.mvd[:n*64]
+		}
+	}
+
+	if cap(d.mbPos) < n {
+		d.mbPos = make([]mbPoint, n)
+	} else {
+		d.mbPos = d.mbPos[:n]
+	}
+
+	w := int(d.mbWidth)
+	for i := range d.mbPos {
+		d.mbPos[i] = mbPoint{col: int32(i % w), row: int32(i / w)}
+	}
+}
+
 func (d *Decoder) startPicture(s *SPS, h *SliceHeader, idr bool, refIDC uint8) {
+	d.sizeBufs()
+
 	d.fieldPic = h.FieldPic
 
 	d.bottom = parTop
@@ -958,21 +1000,40 @@ func (d *Decoder) startPicture(s *SPS, h *SliceHeader, idr bool, refIDC uint8) {
 	if d.fieldPic {
 		d.mbHeight /= 2
 		d.curFrame.fieldCoded = true
+	}
+
+	d.deferSlices = d.workers() > 1
+	d.waiting = d.deferSlices
+
+	if d.deferSlices {
+		if cap(d.sem) != d.workers() {
+			d.wg.Wait()
+			d.sem = make(chan struct{}, d.workers())
+		}
+
+		if d.curFrame.prog == nil {
+			d.curFrame.prog = newProgress()
+			d.curFrame.buildViews()
+		}
+	}
+
+	d.cur = d.curFrame
+	if d.fieldPic {
 		d.cur = d.curFrame.field(d.bottom)
-	} else {
-		d.cur = d.curFrame
 	}
 
 	d.planesSeen = 0
 	d.jobs, d.ranJobs, d.filtered = d.jobs[:0], 0, 0
+	d.badRef = false
 
-	// A step past the end of the picture keeps filterRow from ever running,
-	// which is what a picture filtered whole needs.
-	d.filterStep = d.mbWidth
+	d.rowStep = d.mbWidth
 	if d.mbaff {
-		d.filterStep *= 2
+		d.rowStep *= 2
 	}
 
+	d.decoded, d.nextRow = 0, d.rowStep
+
+	d.filterStep = d.rowStep
 	if d.noDeblock || d.separate || d.mbPlanes > 1 {
 		d.filterStep = d.mbWidth * d.mbHeight
 	}
@@ -1022,10 +1083,14 @@ func (d *Decoder) dropPending() {
 		return
 	}
 
+	if p := d.pending.prog; p != nil {
+		p.publish(1-d.pendingParity, progressDone)
+	}
+
 	d.reorder = append(d.reorder, d.pending)
 	d.pending = nil
 
-	for len(d.reorder) > d.maxReorder() {
+	for len(d.reorder) > d.holdBack() {
 		d.bump()
 	}
 }
@@ -1035,11 +1100,7 @@ func (d *Decoder) finishPicture() error {
 		return nil
 	}
 
-	err := d.runSlices()
-
-	if err == nil && !d.noDeblock {
-		d.filterRest()
-	}
+	err := d.dispatch()
 
 	pic := d.cur
 	d.cur = nil
@@ -1106,7 +1167,7 @@ func (d *Decoder) finishPicture() error {
 
 	d.reorder = append(d.reorder, frame)
 
-	for len(d.reorder) > d.maxReorder() {
+	for len(d.reorder) > d.holdBack() {
 		d.bump()
 	}
 
@@ -1189,6 +1250,16 @@ func (d *Decoder) maxReorder() int {
 	return 16
 }
 
+func (d *Decoder) holdBack() int {
+	n := d.maxReorder()
+
+	if d.deferSlices {
+		n += d.workers() - 1
+	}
+
+	return n
+}
+
 func (d *Decoder) bump() {
 	if len(d.reorder) == 0 {
 		return
@@ -1201,8 +1272,12 @@ func (d *Decoder) bump() {
 		}
 	}
 
-	d.out = append(d.out, d.reorder[k])
+	pic := d.reorder[k]
 	d.reorder = append(d.reorder[:k], d.reorder[k+1:]...)
+
+	d.awaitPicture(pic)
+
+	d.out = append(d.out, pic)
 }
 
 func (d *Decoder) drain() {
