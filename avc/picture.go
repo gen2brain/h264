@@ -311,14 +311,10 @@ func (d *Decoder) newPicture(s *SPS) *Picture {
 	p.refs = 1
 
 	if s.FrameCropping {
-		p.CropX = int(s.SubWidthC() * s.CropLeft)
+		unitX, unitY := s.cropUnits()
 
-		unit := int(s.SubHeightC())
-		if !s.FrameMbsOnly {
-			unit *= 2
-		}
-
-		p.CropY = unit * int(s.CropTop)
+		p.CropX = int(unitX * s.CropLeft)
+		p.CropY = int(unitY * s.CropTop)
 	}
 
 	b := d.pool.get(p.geom(), s.SeparateColourPlane)

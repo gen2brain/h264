@@ -172,12 +172,27 @@ func (s *SPS) MaxFrameNum() uint32 { return 1 << (s.Log2MaxFrameNumMinus4 + 4) }
 
 func (s *SPS) MaxPicOrderCntLsb() uint32 { return 1 << (s.Log2MaxPicOrderCntLsbMinus4 + 4) }
 
+func (s *SPS) cropUnits() (x, y uint32) {
+	x, y = 1, 1
+
+	if s.ChromaArrayType() != 0 {
+		x, y = s.SubWidthC(), s.SubHeightC()
+	}
+
+	if !s.FrameMbsOnly {
+		y *= 2
+	}
+
+	return x, y
+}
+
 // Width and Height are the coded dimensions, cropped per 7.4.2.1.1.
 func (s *SPS) Width() int {
 	w := s.PicWidthInMbs() * 16
 
 	if s.FrameCropping {
-		w -= s.SubWidthC() * (s.CropLeft + s.CropRight)
+		unit, _ := s.cropUnits()
+		w -= unit * (s.CropLeft + s.CropRight)
 	}
 
 	return int(w)
@@ -187,11 +202,7 @@ func (s *SPS) Height() int {
 	h := s.FrameHeightInMbs() * 16
 
 	if s.FrameCropping {
-		unit := s.SubHeightC()
-		if !s.FrameMbsOnly {
-			unit *= 2
-		}
-
+		_, unit := s.cropUnits()
 		h -= unit * (s.CropTop + s.CropBottom)
 	}
 
@@ -339,8 +350,14 @@ func (s *SPS) validate() error {
 		return errInvalidf("picture %dx%d macroblocks", w, h)
 	}
 
-	if s.Width() <= 0 || s.Height() <= 0 {
-		return errInvalidf("cropping leaves %dx%d", s.Width(), s.Height())
+	if s.FrameCropping {
+		unitX, unitY := s.cropUnits()
+
+		if uint64(unitX)*(uint64(s.CropLeft)+uint64(s.CropRight)) >= uint64(w)*16 ||
+			uint64(unitY)*(uint64(s.CropTop)+uint64(s.CropBottom)) >= uint64(h)*16 {
+			return errInvalidf("cropping %d,%d,%d,%d leaves nothing of %dx%d macroblocks",
+				s.CropLeft, s.CropRight, s.CropTop, s.CropBottom, w, h)
+		}
 	}
 
 	return nil
