@@ -193,3 +193,78 @@ func testDeblockLuma(t *testing.T, column bool) {
 		}
 	}
 }
+
+func TestDeblockLuma16Asm(t *testing.T) {
+	k := deblockLuma16RowAsm
+	if k == nil {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(9, 10))
+
+	const (
+		stride = 48
+		rows   = 24
+		off    = 5*stride + 6
+	)
+
+	for depth := 9; depth <= 12; depth++ {
+		shift := uint32(depth - 8)
+		maxVal := int32(1)<<depth - 1
+		mid := 1 << (depth - 1)
+
+		for _, spread := range []int{2, 8, 40, 255, 1 << depth} {
+			for _, idx := range []int{16, 20, 24, 30, 36, 39, 44, 47, 51} {
+				e := edgeParams{
+					alphaY:  int32(alphaTable[idx]) << shift,
+					betaY:   int32(betaTable[idx]) << shift,
+					indexAY: idx,
+					shiftY:  shift,
+					maxY:    maxVal,
+				}
+
+				for _, bs := range [][4]int32{
+					{0, 0, 0, 0}, {1, 0, 2, 3}, {3, 3, 3, 3}, {1, 1, 1, 1},
+					{2, 0, 0, 1}, {0, 3, 0, 2}, {3, 2, 1, 0}, {2, 2, 2, 2},
+				} {
+					base := make([]uint16, stride*rows)
+					for i := range base {
+						base[i] = uint16(clip3(0, maxVal, int32(mid+rng.IntN(2*spread+1)-spread)))
+					}
+
+					want := append([]uint16(nil), base...)
+					got := append([]uint16(nil), base...)
+
+					var tc uint64
+
+					for g, bS := range bs {
+						v := uint64(0xffff)
+
+						if bS != 0 {
+							t0 := int32(tc0Table[idx][bS-1]) << shift
+							v = uint64(t0)
+
+							o := off + 4*g
+
+							for range 4 {
+								filterLumaNormal16(want, o-stride, -stride, want, o, stride, t0, &e)
+								o++
+							}
+						}
+
+						tc |= v << (16 * g)
+					}
+
+					k(&got[off], stride, tc, e.alphaY, e.betaY, e.maxY)
+
+					for i := range want {
+						if want[i] != got[i] {
+							t.Fatalf("%d-bit, spread %d, index %d, bS %v: sample %d is %d, want %d",
+								depth, spread, idx, bs, i, got[i], want[i])
+						}
+					}
+				}
+			}
+		}
+	}
+}

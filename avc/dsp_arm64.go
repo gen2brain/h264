@@ -16,6 +16,9 @@ func residualBlock(c *cabac, dst *int32, scan *uint8, sigBase, lastBase int,
 func deblockLumaRowNEON(pix *uint8, stride int, tc0 uint64, alpha, beta int32)
 
 //go:noescape
+func deblockLuma16RowNEON(pix *uint16, stride int, tc0 uint64, alpha, beta, maxVal int32)
+
+//go:noescape
 func deblockLumaColNEON(pix *uint8, stride int, tc0 uint64, alpha, beta int32)
 
 //go:noescape
@@ -107,6 +110,7 @@ func dspInit() {
 	combineAvg16Asm = combineAvg16NEON
 
 	deblockLumaRowAsm = deblockLumaRowNEON
+	deblockLuma16RowAsm = deblockLuma16RowNEON
 	deblockLumaColAsm = deblockLumaColNEON
 
 	deblockLumaRowStrongAsm = deblockLumaRowStrongNEON

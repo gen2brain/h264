@@ -840,3 +840,48 @@ TEXT ·deblockLumaColStrongAVX2(SB), NOSPLIT, $0-24
 	ROW2(X11, (DX), (DX)(SI*1))
 
 	RET
+
+// func deblockLuma16RowAVX2(pix *uint16, stride int, tc0 uint64, alpha, beta, maxVal int32)
+TEXT ·deblockLuma16RowAVX2(SB), NOSPLIT, $0-36
+	MOVQ pix+0(FP), DI
+	MOVQ stride+8(FP), SI
+	SHLQ $1, SI
+
+	MOVQ DI, R8
+	SUBQ SI, R8
+	MOVQ R8, R9
+	SUBQ SI, R9
+	MOVQ R9, R10
+	SUBQ SI, R10
+
+	LEAQ (DI)(SI*1), R11
+	LEAQ (DI)(SI*2), R12
+
+	VMOVDQU (R10), Y0
+	VMOVDQU (R9), Y1
+	VMOVDQU (R8), Y2
+	VMOVDQU (DI), Y3
+	VMOVDQU (R11), Y4
+	VMOVDQU (R12), Y5
+
+	SETUP
+
+	FILTER
+
+	MOVL         maxVal+32(FP), AX
+	MOVL         AX, X13
+	VPBROADCASTW X13, Y13
+	VPXOR        Y14, Y14, Y14
+
+	VPMAXSW Y14, Y2, Y2
+	VPMINSW Y13, Y2, Y2
+	VPMAXSW Y14, Y3, Y3
+	VPMINSW Y13, Y3, Y3
+
+	VMOVDQU Y1, (R9)
+	VMOVDQU Y2, (R8)
+	VMOVDQU Y3, (DI)
+	VMOVDQU Y4, (R11)
+
+	VZEROUPPER
+	RET

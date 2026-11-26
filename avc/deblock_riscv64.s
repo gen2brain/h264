@@ -84,11 +84,10 @@
 	VMERGEVVM V17, V3, V0, V3    \
 	VSUBVV    V12, V4, V17       \
 	VMERGEVVM V17, V4, V0, V4    \
-	MOV       $255, X25          \
 	VMAXVX    X0, V3, V3         \
-	VMINVX    X25, V3, V3        \
+	VMINVX    X30, V3, V3        \
 	VMAXVX    X0, V4, V4         \
-	VMINVX    X25, V4, V4
+	VMINVX    X30, V4, V4
 
 #define UNPACK \
 	SLLI $48, X12, X21  \
@@ -120,6 +119,7 @@ TEXT ·deblockLumaRowRVV(SB), NOSPLIT, $0-32
 
 	UNPACK
 
+	MOV $255, X30
 	MOV $16, X31
 	MOV $0, X26
 
@@ -186,6 +186,7 @@ TEXT ·deblockLumaColRVV(SB), NOSPLIT, $0-32
 
 	UNPACK
 
+	MOV $255, X30
 	MOV $16, X31
 	MOV $0, X26
 
@@ -643,5 +644,60 @@ scols:
 
 	SUB  X28, X31
 	BNEZ X31, scols
+
+	RET
+
+// func deblockLuma16RowRVV(pix *uint16, stride int, tc0 uint64, alpha, beta, maxVal int32)
+TEXT ·deblockLuma16RowRVV(SB), NOSPLIT, $0-36
+	MOV  pix+0(FP), X10
+	MOV  stride+8(FP), X11
+	MOV  tc0+16(FP), X12
+	MOVW alpha+24(FP), X13
+	MOVW beta+28(FP), X14
+	MOVW maxVal+32(FP), X30
+
+	SLLI $1, X11
+
+	SUB X11, X10, X16
+	SUB X11, X16, X17
+	SUB X11, X17, X18
+	ADD X11, X10, X19
+	ADD X11, X19, X20
+
+	UNPACK
+
+	MOV $16, X31
+	MOV $0, X26
+
+rows16:
+	VSETVLI X31, E16, M1, TA, MA, X28
+
+	TCSPREAD
+
+	VLE16V (X18), V1
+	VLE16V (X17), V2
+	VLE16V (X16), V3
+	VLE16V (X10), V4
+	VLE16V (X19), V5
+	VLE16V (X20), V6
+
+	FILTER
+
+	VSE16V V2, (X17)
+	VSE16V V3, (X16)
+	VSE16V V4, (X10)
+	VSE16V V5, (X19)
+
+	SLLI $1, X28, X5
+	ADD  X5, X10
+	ADD  X5, X16
+	ADD  X5, X17
+	ADD  X5, X18
+	ADD  X5, X19
+	ADD  X5, X20
+	ADD  X28, X26
+
+	SUB  X28, X31
+	BNEZ X31, rows16
 
 	RET

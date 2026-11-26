@@ -10,6 +10,9 @@ func cpuidAVX2() bool
 func deblockLumaRowAVX2(pix *uint8, stride int, tc0 uint64, alpha, beta int32)
 
 //go:noescape
+func deblockLuma16RowAVX2(pix *uint16, stride int, tc0 uint64, alpha, beta, maxVal int32)
+
+//go:noescape
 func deblockLumaColAVX2(pix *uint8, stride int, tc0 uint64, alpha, beta int32)
 
 //go:noescape
@@ -118,6 +121,7 @@ func dspInit() {
 	combineAvgAsm = combineAvg8AVX2
 
 	deblockLumaRowAsm = deblockLumaRowAVX2
+	deblockLuma16RowAsm = deblockLuma16RowAVX2
 	deblockLumaColAsm = deblockLumaColAVX2
 
 	deblockLumaRowStrongAsm = deblockLumaRowStrongAVX2

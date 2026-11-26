@@ -768,3 +768,81 @@ slines:
 	CBNZ R7, slines
 
 	RET
+
+// func deblockLuma16RowNEON(pix *uint16, stride int, tc0 uint64, alpha, beta, maxVal int32)
+TEXT ·deblockLuma16RowNEON(SB), NOSPLIT, $0-36
+	MOVD pix+0(FP), R0
+	MOVD stride+8(FP), R1
+	MOVD tc0+16(FP), R2
+	MOVW alpha+24(FP), R3
+	MOVW beta+28(FP), R4
+	MOVW maxVal+32(FP), R6
+
+	LSL $1, R1
+
+	SUB R1, R0, R8
+	SUB R1, R8, R9
+	SUB R1, R9, R10
+	ADD R1, R0, R11
+	ADD R1, R11, R12
+
+	VDUP R3, V6.H8
+	VDUP R4, V7.H8
+	VDUP R6, V25.H8
+	VEOR V24.B16, V24.B16, V24.B16
+
+	AND  $0xffff, R2, R5
+	VDUP R5, V20.H8
+	LSR  $16, R2, R5
+	VDUP R5, V21.H8
+	VEXT $8, V21.B16, V20.B16, V16.B16
+
+	LSR  $32, R2, R5
+	VDUP R5, V20.H8
+	LSR  $48, R2, R5
+	VDUP R5, V21.H8
+	VEXT $8, V21.B16, V20.B16, V17.B16
+
+	MOVD $1, R5
+	VDUP R5, V19.H8
+	MOVD $4, R5
+	VDUP R5, V23.H8
+	MOVD $-1, R5
+	VDUP R5, V22.H8
+
+	VMOV V16.B16, V8.B16
+	MOVD $2, R7
+
+half16:
+	VLD1 (R10), [V0.H8]
+	VLD1 (R9), [V1.H8]
+	VLD1 (R8), [V2.H8]
+	VLD1 (R0), [V3.H8]
+	VLD1 (R11), [V4.H8]
+	VLD1 (R12), [V5.H8]
+
+	FILTER
+
+	SMAX8H(20, 20, 24)
+	SMIN8H(20, 20, 25)
+	SMAX8H(9, 9, 24)
+	SMIN8H(9, 9, 25)
+
+	VST1 [V10.H8], (R9)
+	VST1 [V20.H8], (R8)
+	VST1 [V9.H8], (R0)
+	VST1 [V11.H8], (R11)
+
+	ADD $16, R0
+	ADD $16, R8
+	ADD $16, R9
+	ADD $16, R10
+	ADD $16, R11
+	ADD $16, R12
+
+	VMOV V17.B16, V8.B16
+
+	SUB  $1, R7
+	CBNZ R7, half16
+
+	RET
