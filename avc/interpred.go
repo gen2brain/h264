@@ -122,7 +122,7 @@ func predLuma(sc *mcScratch, dst []uint8, off, stride int, ref []uint8, refStrid
 	}
 }
 
-func predLumaWide(sc *mcScratch, dst []uint16, off, stride int, ref []uint16, refStride, picW, picH,
+func predLuma16(sc *mcScratch, dst []uint16, off, stride int, ref []uint16, refStride, picW, picH,
 	x, y, fx, fy, w, h int, maxVal int32,
 ) {
 	var lx, rx, ly, ry int
@@ -156,7 +156,7 @@ func predLumaWide(sc *mcScratch, dst []uint16, off, stride int, ref []uint16, re
 			return
 		}
 
-		mcTapHWide(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fx), maxVal)
+		mcTapH16(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fx), maxVal)
 	case fx == 0:
 		if mcTapV16Asm != nil {
 			mcTapV16Asm(&dst[off], stride, &src[srcOff], srcStride, w, h, avgPos(fy), int(maxVal))
@@ -164,7 +164,7 @@ func predLumaWide(sc *mcScratch, dst []uint16, off, stride int, ref []uint16, re
 			return
 		}
 
-		mcTapVWide(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fy), maxVal)
+		mcTapV16(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fy), maxVal)
 	case fx == 2 || fy == 2:
 		if mcTapHV16Asm != nil {
 			var part *uint16
@@ -184,7 +184,7 @@ func predLumaWide(sc *mcScratch, dst []uint16, off, stride int, ref []uint16, re
 			return
 		}
 
-		mcTapHVWide(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
+		mcTapHV16(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
 	default:
 		if mcDiag16Asm != nil {
 			mcDiag16Asm(&dst[off], stride, &src[srcOff], srcStride, w, h, fx>>1, fy>>1, int(maxVal))
@@ -192,7 +192,7 @@ func predLumaWide(sc *mcScratch, dst []uint16, off, stride int, ref []uint16, re
 			return
 		}
 
-		mcDiagWide(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
+		mcDiag16(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
 	}
 }
 
@@ -354,7 +354,7 @@ func mcTapHV(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h,
 	}
 }
 
-func mcTapHWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, w, h, avg int, maxVal int32) {
+func mcTapH16(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, w, h, avg int, maxVal int32) {
 	for j := range h {
 		for i := range w {
 			k := srcOff + j*srcStride + i
@@ -367,7 +367,7 @@ func mcTapHWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, 
 	}
 }
 
-func mcTapVWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, w, h, avg int, maxVal int32) {
+func mcTapV16(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, w, h, avg int, maxVal int32) {
 	for j := range h {
 		for i := range w {
 			k := srcOff + j*srcStride + i
@@ -380,7 +380,7 @@ func mcTapVWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, 
 	}
 }
 
-func mcDiagWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, w, h, fx, fy int, maxVal int32) {
+func mcDiag16(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, w, h, fx, fy int, maxVal int32) {
 	dx, dy := fx>>1, fy>>1
 	for j := range h {
 		for i := range w {
@@ -393,7 +393,7 @@ func mcDiagWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, 
 	}
 }
 
-func mcTapHVWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, w, h, fx, fy int, maxVal int32) {
+func mcTapHV16(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, w, h, fx, fy int, maxVal int32) {
 	var inter [21 * 16]int32
 	for j := range h + 5 {
 		for i := range w {
@@ -496,7 +496,7 @@ func predChroma(sc *mcScratch, dst []uint8, off, stride int, p *mcPart) {
 	}
 }
 
-func predChromaWide(sc *mcScratch, dst []uint16, off, stride int, p *mcPart16) {
+func predChroma16(sc *mcScratch, dst []uint16, off, stride int, p *mcPart16) {
 	ref, refStride, picW, picH := p.src, p.refStride, p.picW, p.picH
 	x, y, fx, fy, w, h := p.x, p.y, p.fx, p.fy, p.w, p.h
 	rx, ry := 0, 0
@@ -528,7 +528,7 @@ func predChromaWide(sc *mcScratch, dst []uint16, off, stride int, p *mcPart16) {
 			return
 		}
 
-		mcLinearWide(dst, off, stride, src, srcOff, srcStride, 1, w, h, fx)
+		mcLinear16(dst, off, stride, src, srcOff, srcStride, 1, w, h, fx)
 	case fx == 0:
 		if mcLinear16Asm != nil {
 			mcLinear16Asm(&dst[off], stride, &src[srcOff], srcStride, srcStride, w, h, fy)
@@ -536,7 +536,7 @@ func predChromaWide(sc *mcScratch, dst []uint16, off, stride int, p *mcPart16) {
 			return
 		}
 
-		mcLinearWide(dst, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
+		mcLinear16(dst, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
 	default:
 		if mcChroma16Asm != nil {
 			mcChroma16Asm(&dst[off], stride, &src[srcOff], srcStride, w, h, fx, fy)
@@ -544,7 +544,7 @@ func predChromaWide(sc *mcScratch, dst []uint16, off, stride int, p *mcPart16) {
 			return
 		}
 
-		mcChromaWide(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy)
+		mcChroma16(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy)
 	}
 }
 
@@ -582,7 +582,7 @@ func mcChroma(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h
 	}
 }
 
-func mcLinearWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, step, w, h, f int) {
+func mcLinear16(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, step, w, h, f int) {
 	for j := range h {
 		for i := range w {
 			k := srcOff + j*srcStride + i
@@ -591,7 +591,7 @@ func mcLinearWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride
 	}
 }
 
-func mcChromaWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, w, h, fx, fy int) {
+func mcChroma16(dst []uint16, off, stride int, src []uint16, srcOff, srcStride, w, h, fx, fy int) {
 	a0, a1, a2, a3 := (8-fx)*(8-fy), fx*(8-fy), (8-fx)*fy, fx*fy
 	for j := range h {
 		for i := range w {
@@ -635,7 +635,7 @@ func combineAvg(dst []uint8, off, stride int, a, b []uint8, w, h int) {
 	}
 }
 
-func combineAvgWide(dst []uint16, stride int, a, b *[256]uint16, w, h int) {
+func combineAvg16(dst []uint16, stride int, a, b *[256]uint16, w, h int) {
 	if combineAvg16Asm != nil {
 		combineAvg16Asm(&dst[0], stride, &a[0], &b[0], w, h)
 
@@ -695,13 +695,13 @@ func combine(dst []uint8, stride int, a, b *[256]uint8, w, h int, wt *biWeight) 
 	}
 }
 
-func combineWide(dst []uint16, stride int, a, b *[256]uint16, w, h int, wt *biWeight) {
+func combine16(dst []uint16, stride int, a, b *[256]uint16, w, h int, wt *biWeight) {
 	round := int32(1) << wt.logWD
 	offset := (wt.o0 + wt.o1 + 1) >> 1
 	shift := wt.logWD + 1
 
 	if wt.w0 == round && wt.w1 == round && offset == 0 {
-		combineAvgWide(dst, stride, a, b, w, h)
+		combineAvg16(dst, stride, a, b, w, h)
 
 		return
 	}

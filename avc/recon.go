@@ -611,7 +611,7 @@ func (d *Decoder) predictLuma444(r *refPic, dst []uint8, stride, x, y, w, h int,
 		sx, sy, int(mv[0]&3), int(mv[1]&3), w, h, d.maxC)
 }
 
-func (d *Decoder) predictLuma444Wide(r *refPic, dst []uint16, stride, x, y, w, h int, mv [2]int16, comp int) {
+func (d *Decoder) predictLuma16For444(r *refPic, dst []uint16, stride, x, y, w, h int, mv [2]int16, comp int) {
 	ref := r.pic
 	if ref == nil {
 		return
@@ -622,17 +622,17 @@ func (d *Decoder) predictLuma444Wide(r *refPic, dst []uint16, stride, x, y, w, h
 	}
 	sx := d.lay.x + x + int(mv[0]>>2)
 	sy := d.lay.y + y + int(mv[1]>>2)
-	predLumaWide(&d.mc, dst, 0, stride, src, ref.StrideC, ref.WidthC, ref.HeightC, sx, sy, int(mv[0]&3), int(mv[1]&3), w, h, d.maxC)
+	predLuma16(&d.mc, dst, 0, stride, src, ref.StrideC, ref.WidthC, ref.HeightC, sx, sy, int(mv[0]&3), int(mv[1]&3), w, h, d.maxC)
 }
 
-func (d *Decoder) predictLumaWide(r *refPic, dst []uint16, off, stride, x, y, w, h int, mv [2]int16) {
+func (d *Decoder) predictLuma16(r *refPic, dst []uint16, off, stride, x, y, w, h int, mv [2]int16) {
 	ref := r.pic
 	if ref == nil {
 		return
 	}
 	sx := d.lay.x + x + int(mv[0]>>2)
 	sy := d.lay.y + y + int(mv[1]>>2)
-	predLumaWide(&d.mc, dst, off, stride, ref.Y16, ref.StrideY, ref.Width, ref.Height, sx, sy, int(mv[0]&3), int(mv[1]&3), w, h, d.maxY)
+	predLuma16(&d.mc, dst, off, stride, ref.Y16, ref.StrideY, ref.Width, ref.Height, sx, sy, int(mv[0]&3), int(mv[1]&3), w, h, d.maxY)
 }
 
 func (d *Decoder) chromaGeom(p *mcPart, r *refPic, cx, cy, w, h int, mv [2]int16) {
@@ -651,7 +651,7 @@ func (d *Decoder) chromaGeom(p *mcPart, r *refPic, cx, cy, w, h int, mv [2]int16
 	p.w, p.h = w, h
 }
 
-func (d *Decoder) chromaGeomWide(p *mcPart16, r *refPic, cx, cy, w, h int, mv [2]int16) {
+func (d *Decoder) chromaGeom16(p *mcPart16, r *refPic, cx, cy, w, h int, mv [2]int16) {
 	ref := r.pic
 	mvy := mv[1]
 	if d.chromaArrayType == 1 {
@@ -677,7 +677,7 @@ func (d *Decoder) predictChroma(r *refPic, dst []uint8, off, stride int, p *mcPa
 	predChroma(&d.mc, dst, off, stride, p)
 }
 
-func (d *Decoder) predictChromaWide(r *refPic, dst []uint16, off, stride int, p *mcPart16, comp int) {
+func (d *Decoder) predictChroma16(r *refPic, dst []uint16, off, stride int, p *mcPart16, comp int) {
 	ref := r.pic
 	if ref == nil {
 		return
@@ -686,7 +686,7 @@ func (d *Decoder) predictChromaWide(r *refPic, dst []uint16, off, stride int, p 
 	if comp == 1 {
 		p.src = ref.Cr16
 	}
-	predChromaWide(&d.mc, dst, off, stride, p)
+	predChroma16(&d.mc, dst, off, stride, p)
 }
 
 func (d *Decoder) chromaFieldOffset(r *refPic) int16 {
@@ -714,7 +714,7 @@ func (d *Decoder) motionCompensate(r *refPic, x, y, w, h int, mv [2]int16, refId
 	d.waitRef(r, y, h, mv[1])
 
 	if d.lay.pic.Y16 != nil {
-		d.motionCompensateWide(r, x, y, w, h, mv, refIdx, list)
+		d.motionCompensate16(r, x, y, w, h, mv, refIdx, list)
 		return
 	}
 	d.motionCompensate8(r, x, y, w, h, mv, refIdx, list)
@@ -820,7 +820,7 @@ func (d *Decoder) motionCompensate444(r *refPic, cur *Picture, px, py, x, y, w, 
 	}
 }
 
-func (d *Decoder) motionCompensateWide(r *refPic, x, y, w, h int, mv [2]int16, refIdx int8, list int) {
+func (d *Decoder) motionCompensate16(r *refPic, x, y, w, h int, mv [2]int16, refIdx int8, list int) {
 	cur := d.lay.pic
 	if r.pic == nil {
 		d.zeroPart(x, y, w, h)
@@ -832,37 +832,37 @@ func (d *Decoder) motionCompensateWide(r *refPic, x, y, w, h int, mv [2]int16, r
 		wt = &weights[refIdx]
 	}
 	if wt == nil || identityWeight(wt.lumaWeight, wt.lumaOffset, d.lumaDenom) {
-		d.predictLumaWide(r, cur.Y16, py*cur.StrideY+px, cur.StrideY, x, y, w, h, mv)
+		d.predictLuma16(r, cur.Y16, py*cur.StrideY+px, cur.StrideY, x, y, w, h, mv)
 	} else {
-		d.predictLumaWide(r, d.mcTmp16[:], 0, w, x, y, w, h, mv)
+		d.predictLuma16(r, d.mcTmp16[:], 0, w, x, y, w, h, mv)
 		applyWeight(cur.Y16, py*cur.StrideY+px, cur.StrideY, d.mcTmp16[:], w, h, wt.lumaWeight, wt.lumaOffset, d.lumaDenom, d.maxY)
 	}
 	if cur.WidthC == 0 {
 		return
 	}
 	if d.chromaArrayType == 3 {
-		d.motionCompensate444Wide(r, cur, px, py, w, h, mv, wt)
+		d.motionCompensate16For444(r, cur, px, py, w, h, mv, wt)
 		return
 	}
 	cw, ch := w>>d.subWShift, h>>d.subHShift
 	cxp, cyp := px>>d.subWShift, py>>d.subHShift
 	var g mcPart16
-	d.chromaGeomWide(&g, r, cxp, cyp, cw, ch, mv)
+	d.chromaGeom16(&g, r, cxp, cyp, cw, ch, mv)
 	for comp := range 2 {
 		dst := cur.Cb16
 		if comp == 1 {
 			dst = cur.Cr16
 		}
 		if wt == nil || identityWeight(wt.chromaWeight[comp], wt.chromaOffset[comp], d.chromaDenom) {
-			d.predictChromaWide(r, dst, cyp*cur.StrideC+cxp, cur.StrideC, &g, comp)
+			d.predictChroma16(r, dst, cyp*cur.StrideC+cxp, cur.StrideC, &g, comp)
 		} else {
-			d.predictChromaWide(r, d.mcTmp16[:], 0, cw, &g, comp)
+			d.predictChroma16(r, d.mcTmp16[:], 0, cw, &g, comp)
 			applyWeight(dst, cyp*cur.StrideC+cxp, cur.StrideC, d.mcTmp16[:], cw, ch, wt.chromaWeight[comp], wt.chromaOffset[comp], d.chromaDenom, d.maxC)
 		}
 	}
 }
 
-func (d *Decoder) motionCompensate444Wide(r *refPic, cur *Picture, px, py, w, h int,
+func (d *Decoder) motionCompensate16For444(r *refPic, cur *Picture, px, py, w, h int,
 	mv [2]int16, wt *predWeight,
 ) {
 	ref := r.pic
@@ -874,10 +874,10 @@ func (d *Decoder) motionCompensate444Wide(r *refPic, cur *Picture, px, py, w, h 
 			src, dst = ref.Cr16, cur.Cr16
 		}
 		if wt == nil || identityWeight(wt.chromaWeight[comp], wt.chromaOffset[comp], d.chromaDenom) {
-			predLumaWide(&d.mc, dst, py*cur.StrideC+px, cur.StrideC, src, ref.StrideC, ref.WidthC, ref.HeightC, sx, sy, fx, fy, w, h, d.maxC)
+			predLuma16(&d.mc, dst, py*cur.StrideC+px, cur.StrideC, src, ref.StrideC, ref.WidthC, ref.HeightC, sx, sy, fx, fy, w, h, d.maxC)
 			continue
 		}
-		predLumaWide(&d.mc, d.mcTmp16[:], 0, w, src, ref.StrideC, ref.WidthC, ref.HeightC, sx, sy, fx, fy, w, h, d.maxC)
+		predLuma16(&d.mc, d.mcTmp16[:], 0, w, src, ref.StrideC, ref.WidthC, ref.HeightC, sx, sy, fx, fy, w, h, d.maxC)
 		applyWeight(dst, py*cur.StrideC+px, cur.StrideC, d.mcTmp16[:], w, h, wt.chromaWeight[comp], wt.chromaOffset[comp], d.chromaDenom, d.maxC)
 	}
 }

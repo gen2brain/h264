@@ -80,7 +80,7 @@ func TestDeblockLumaAsm(t *testing.T) {
 	t.Run("col", func(t *testing.T) { testDeblockLuma(t, true) })
 }
 
-func TestDeblockWideFilters(t *testing.T) {
+func TestDeblockFilters16(t *testing.T) {
 	e := edgeParams{alphaY: 1020, betaY: 1020, alphaC: 1020, betaC: 1020, indexAY: 51, indexAC: 51, maxY: 500, maxC: 500, shiftY: 2, shiftC: 2}
 	p := []uint16{0, 0, 0, 0, 499, 0, 0, 0, 0}
 	q := []uint16{0, 0, 0, 0, 900, 1023, 1023, 1023, 1023}

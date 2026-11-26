@@ -95,7 +95,7 @@ func (d *Decoder) refListLen(list int) int {
 
 func (d *Decoder) predictPart(addr int32, x, y, w, h int, m mvInfo) {
 	if d.lay.pic.Y16 != nil {
-		d.predictPartWide(addr, x, y, w, h, m)
+		d.predictPart16(addr, x, y, w, h, m)
 		return
 	}
 	d.predictPart8(addr, x, y, w, h, m)
@@ -196,7 +196,7 @@ func (d *Decoder) predictPart8(addr int32, x, y, w, h int, m mvInfo) {
 	}
 }
 
-func (d *Decoder) predictPartWide(addr int32, x, y, w, h int, m mvInfo) {
+func (d *Decoder) predictPart16(addr int32, x, y, w, h int, m mvInfo) {
 	cur := d.lay.pic
 	px, py := d.lay.x+x, d.lay.y+y
 	var e0, e1 refPic
@@ -220,11 +220,11 @@ func (d *Decoder) predictPartWide(addr int32, x, y, w, h int, m mvInfo) {
 	d.waitRef(r1, y, h, m.mv[1][1])
 
 	b0, b1 := &d.mcB016, &d.mcB116
-	d.predictLumaWide(r0, b0[:], 0, w, x, y, w, h, m.mv[0])
-	d.predictLumaWide(r1, b1[:], 0, w, x, y, w, h, m.mv[1])
+	d.predictLuma16(r0, b0[:], 0, w, x, y, w, h, m.mv[0])
+	d.predictLuma16(r1, b1[:], 0, w, x, y, w, h, m.mv[1])
 	var wt biWeight
 	d.biWeights(&wt, m.refIdx[0], m.refIdx[1])
-	combineWide(cur.Y16[py*cur.StrideY+px:], cur.StrideY, b0, b1, w, h, &wt)
+	combine16(cur.Y16[py*cur.StrideY+px:], cur.StrideY, b0, b1, w, h, &wt)
 	if cur.WidthC == 0 {
 		return
 	}
@@ -232,33 +232,33 @@ func (d *Decoder) predictPartWide(addr int32, x, y, w, h int, m mvInfo) {
 	d.biWeightsChroma(&wc, m.refIdx[0], m.refIdx[1])
 	if d.chromaArrayType == 3 {
 		for comp := range 2 {
-			d.predictLuma444Wide(r0, b0[:], w, x, y, w, h, m.mv[0], comp)
-			d.predictLuma444Wide(r1, b1[:], w, x, y, w, h, m.mv[1], comp)
+			d.predictLuma16For444(r0, b0[:], w, x, y, w, h, m.mv[0], comp)
+			d.predictLuma16For444(r1, b1[:], w, x, y, w, h, m.mv[1], comp)
 			dst := cur.Cb16
 			if comp == 1 {
 				dst = cur.Cr16
 			}
-			combineWide(dst[py*cur.StrideC+px:], cur.StrideC, b0, b1, w, h, &wc[comp])
+			combine16(dst[py*cur.StrideC+px:], cur.StrideC, b0, b1, w, h, &wc[comp])
 		}
 		return
 	}
 	cw, ch := w>>d.subWShift, h>>d.subHShift
 	cxp, cyp := px>>d.subWShift, py>>d.subHShift
 	var g0, g1 mcPart16
-	d.chromaGeomWide(&g0, r0, cxp, cyp, cw, ch, m.mv[0])
-	d.chromaGeomWide(&g1, r1, cxp, cyp, cw, ch, m.mv[1])
+	d.chromaGeom16(&g0, r0, cxp, cyp, cw, ch, m.mv[0])
+	d.chromaGeom16(&g1, r1, cxp, cyp, cw, ch, m.mv[1])
 	for comp := range 2 {
 		g0.src, g1.src = r0.pic.Cb16, r1.pic.Cb16
 		if comp == 1 {
 			g0.src, g1.src = r0.pic.Cr16, r1.pic.Cr16
 		}
-		predChromaWide(&d.mc, b0[:], 0, cw, &g0)
-		predChromaWide(&d.mc, b1[:], 0, cw, &g1)
+		predChroma16(&d.mc, b0[:], 0, cw, &g0)
+		predChroma16(&d.mc, b1[:], 0, cw, &g1)
 		dst := cur.Cb16
 		if comp == 1 {
 			dst = cur.Cr16
 		}
-		combineWide(dst[cyp*cur.StrideC+cxp:], cur.StrideC, b0, b1, cw, ch, &wc[comp])
+		combine16(dst[cyp*cur.StrideC+cxp:], cur.StrideC, b0, b1, cw, ch, &wc[comp])
 	}
 }
 

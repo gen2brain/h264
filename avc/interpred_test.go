@@ -444,7 +444,7 @@ func TestCombineAvgAsm(t *testing.T) {
 	}
 }
 
-func TestWideInterPrediction(t *testing.T) {
+func TestInterPrediction16(t *testing.T) {
 	rng := rand.New(rand.NewPCG(21, 22))
 	const (
 		stride = 29
@@ -466,7 +466,7 @@ func TestWideInterPrediction(t *testing.T) {
 				got16 := make([]uint16, stride*height)
 				var sc8, sc16 mcScratch
 				predLuma(&sc8, got8, stride+1, stride, ref8, stride, width, height, -1, height-h, fx, fy, w, h, 255)
-				predLumaWide(&sc16, got16, stride+1, stride, ref16, stride, width, height, -1, height-h, fx, fy, w, h, 255)
+				predLuma16(&sc16, got16, stride+1, stride, ref16, stride, width, height, -1, height-h, fx, fy, w, h, 255)
 				for i := range got8 {
 					if uint16(got8[i]) != got16[i] {
 						t.Fatalf("luma %dx%d %d,%d at %d: %d, want %d", w, h, fx, fy, i, got16[i], got8[i])
@@ -486,7 +486,7 @@ func TestWideInterPrediction(t *testing.T) {
 				p16 := mcPart16{src: ref16, refStride: stride, picW: width, picH: height, x: -1, y: height - h, fx: fx, fy: fy, w: w, h: h}
 				var sc8, sc16 mcScratch
 				predChroma(&sc8, got8, stride+1, stride, &p8)
-				predChromaWide(&sc16, got16, stride+1, stride, &p16)
+				predChroma16(&sc16, got16, stride+1, stride, &p16)
 				for i := range got8 {
 					if uint16(got8[i]) != got16[i] {
 						t.Fatalf("chroma %dx%d %d,%d at %d: %d, want %d", w, h, fx, fy, i, got16[i], got8[i])
@@ -506,7 +506,7 @@ func TestWideInterPrediction(t *testing.T) {
 	got8 := make([]uint8, stride*height)
 	got16 := make([]uint16, stride*height)
 	combine(got8, stride, &a8, &b8, 16, 16, &wt)
-	combineWide(got16, stride, &a16, &b16, 16, 16, &wt)
+	combine16(got16, stride, &a16, &b16, 16, 16, &wt)
 	for i := range got8 {
 		if uint16(got8[i]) != got16[i] {
 			t.Fatalf("combine at %d: %d, want %d", i, got16[i], got8[i])
@@ -517,7 +517,7 @@ func TestWideInterPrediction(t *testing.T) {
 		a16[i], b16[i] = uint16(rng.UintN(1024)), uint16(rng.UintN(1024))
 	}
 	wt = biWeight{w0: -23, w1: 47, o0: -12, o1: 29, logWD: 5, maxVal: 1023}
-	combineWide(got16, stride, &a16, &b16, 16, 16, &wt)
+	combine16(got16, stride, &a16, &b16, 16, 16, &wt)
 	for y := range 16 {
 		for x := range 16 {
 			i := y*16 + x
@@ -646,13 +646,13 @@ func TestMcChroma16Asm(t *testing.T) {
 
 							switch {
 							case fy == 0:
-								mcLinearWide(want, off, stride, src, srcOff, srcStride, 1, w, h, fx)
+								mcLinear16(want, off, stride, src, srcOff, srcStride, 1, w, h, fx)
 								mcLinear16Asm(&got[off], stride, &src[srcOff], srcStride, 1, w, h, fx)
 							case fx == 0:
-								mcLinearWide(want, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
+								mcLinear16(want, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
 								mcLinear16Asm(&got[off], stride, &src[srcOff], srcStride, srcStride, w, h, fy)
 							default:
-								mcChromaWide(want, off, stride, src, srcOff, srcStride, w, h, fx, fy)
+								mcChroma16(want, off, stride, src, srcOff, srcStride, w, h, fx, fy)
 								mcChroma16Asm(&got[off], stride, &src[srcOff], srcStride, w, h, fx, fy)
 							}
 
@@ -897,13 +897,13 @@ func TestMcTap16Asm(t *testing.T) {
 
 							switch {
 							case fy == 0:
-								mcTapHWide(want, off, stride, src, srcOff, srcStride, w, h, avgPos(fx), maxVal)
+								mcTapH16(want, off, stride, src, srcOff, srcStride, w, h, avgPos(fx), maxVal)
 								mcTapH16Asm(&got[off], stride, &src[srcOff], srcStride, w, h, avgPos(fx), int(maxVal))
 							case fx == 0:
-								mcTapVWide(want, off, stride, src, srcOff, srcStride, w, h, avgPos(fy), maxVal)
+								mcTapV16(want, off, stride, src, srcOff, srcStride, w, h, avgPos(fy), maxVal)
 								mcTapV16Asm(&got[off], stride, &src[srcOff], srcStride, w, h, avgPos(fy), int(maxVal))
 							case fx == 2 || fy == 2:
-								mcTapHVWide(want, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
+								mcTapHV16(want, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
 
 								var part *uint16
 
@@ -919,7 +919,7 @@ func TestMcTap16Asm(t *testing.T) {
 
 								mcTapHV16Asm(&got[off], stride, &src[srcOff], srcStride, &sc.inter32[0], part, w, h, int(maxVal))
 							default:
-								mcDiagWide(want, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
+								mcDiag16(want, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
 								mcDiag16Asm(&got[off], stride, &src[srcOff], srcStride, w, h, fx>>1, fy>>1, int(maxVal))
 							}
 
