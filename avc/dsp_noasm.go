@@ -13,6 +13,14 @@ func combineWeight(dst *uint8, dstStride int, a, b *uint8, w, h int, wt *biWeigh
 	return false
 }
 
+func idctAdd8(dst *uint8, stride int, b *[16]int32) bool {
+	return false
+}
+
+func idctAdd16(dst *uint16, stride int, b *[16]int32, maxVal int) bool {
+	return false
+}
+
 func combineWeight16(dst *uint16, dstStride int, a, b *uint16, w, h int, wt *biWeight) bool {
 	return false
 }

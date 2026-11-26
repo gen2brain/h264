@@ -146,6 +146,32 @@ func combineWeight16(dst *uint16, dstStride int, a, b *uint16, w, h int, wt *biW
 	return true
 }
 
+//go:noescape
+func idctAdd8AVX2(dst *uint8, stride int, b *[16]int32)
+
+//go:noescape
+func idctAdd16AVX2(dst *uint16, stride int, b *[16]int32, maxVal int)
+
+func idctAdd8(dst *uint8, stride int, b *[16]int32) bool {
+	if !hasAVX2 {
+		return false
+	}
+
+	idctAdd8AVX2(dst, stride, b)
+
+	return true
+}
+
+func idctAdd16(dst *uint16, stride int, b *[16]int32, maxVal int) bool {
+	if !hasAVX2 {
+		return false
+	}
+
+	idctAdd16AVX2(dst, stride, b, maxVal)
+
+	return true
+}
+
 func dspInit() {
 	significanceAsm = significanceAMD64
 	mcCopy8Asm = mcCopy8SSE

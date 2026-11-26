@@ -999,6 +999,81 @@ func TestDCAdd(t *testing.T) {
 	}
 }
 
+func TestIdctAddAsm(t *testing.T) {
+	var probe [64]uint16
+
+	if !idctAdd16(&probe[0], 8, &[16]int32{}, 1023) {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(27, 28))
+
+	const (
+		stride = 11
+		off    = 2*stride + 3
+	)
+
+	for _, bits := range []int{3, 6, 9, 12, 15, 18, 24, 31} {
+		for range 3000 {
+			var c [16]int32
+
+			for i := range c {
+				c[i] = int32(rng.Int64N(1<<bits) - 1<<(bits-1))
+			}
+
+			if rng.IntN(4) == 0 {
+				for i := range c {
+					if rng.IntN(3) != 0 {
+						c[i] = 0
+					}
+				}
+			}
+
+			for _, maxVal := range []int32{255, 511, 1023, 4095, 16383} {
+				want := make([]uint16, stride*8)
+				for i := range want {
+					want[i] = uint16(rng.IntN(int(maxVal) + 1))
+				}
+
+				got := append([]uint16(nil), want...)
+
+				b0, b1 := c, c
+
+				idctAdd4x4Go(want, off, stride, &b0, maxVal)
+				idctAdd16(&got[off], stride, &b1, int(maxVal))
+
+				for i := range want {
+					if want[i] != got[i] {
+						t.Fatalf("%d bits max %d %v: sample %d is %d, want %d", bits, maxVal, c, i, got[i], want[i])
+					}
+				}
+
+				if maxVal != 255 {
+					continue
+				}
+
+				want8 := make([]uint8, len(want))
+				for i := range want8 {
+					want8[i] = uint8(rng.IntN(256))
+				}
+
+				got8 := append([]uint8(nil), want8...)
+
+				b0, b1 = c, c
+
+				idctAdd4x4Go(want8, off, stride, &b0, 255)
+				idctAdd8(&got8[off], stride, &b1)
+
+				for i := range want8 {
+					if want8[i] != got8[i] {
+						t.Fatalf("8-bit %d bits %v: byte %d is %d, want %d", bits, c, i, got8[i], want8[i])
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestArbitrarySliceOrder(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("testdata", "slices4_cavlc.264"))
 	if err != nil {

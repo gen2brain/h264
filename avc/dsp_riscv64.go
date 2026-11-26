@@ -122,6 +122,24 @@ func combineWeight(dst *uint8, dstStride int, a, b *uint8, w, h int, wt *biWeigh
 //go:noescape
 func combineWeight16RVV(dst *uint16, dstStride int, a, b *uint16, w, h int, wt *biWeight)
 
+//go:noescape
+func idctAdd8RVV(dst *uint8, stride int, b *[16]int32)
+
+//go:noescape
+func idctAdd16RVV(dst *uint16, stride int, b *[16]int32, maxVal int)
+
+func idctAdd8(dst *uint8, stride int, b *[16]int32) bool {
+	idctAdd8RVV(dst, stride, b)
+
+	return true
+}
+
+func idctAdd16(dst *uint16, stride int, b *[16]int32, maxVal int) bool {
+	idctAdd16RVV(dst, stride, b, maxVal)
+
+	return true
+}
+
 func combineWeight16(dst *uint16, dstStride int, a, b *uint16, w, h int, wt *biWeight) bool {
 	combineWeight16RVV(dst, dstStride, a, b, w, h, wt)
 

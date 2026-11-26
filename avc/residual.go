@@ -150,6 +150,25 @@ func dequantChromaDC(dc []int32, scaleDC, qp, shift int32) {
 // idctAdd4x4 is 8.5.12.2 with the sample construction of 8.5.13 folded into
 // its second pass, so the block is not written out and read back between them.
 func idctAdd4x4[P pixel](dst []P, off, stride int, b *[16]int32, maxVal int32) {
+	switch d := any(dst).(type) {
+	case []uint8:
+		_ = d[off+3*stride+3]
+
+		if idctAdd8(&d[off], stride, b) {
+			return
+		}
+	case []uint16:
+		_ = d[off+3*stride+3]
+
+		if idctAdd16(&d[off], stride, b, int(maxVal)) {
+			return
+		}
+	}
+
+	idctAdd4x4Go(dst, off, stride, b, maxVal)
+}
+
+func idctAdd4x4Go[P pixel](dst []P, off, stride int, b *[16]int32, maxVal int32) {
 	b[0] += 32
 
 	for i := 0; i < 16; i += 4 {
