@@ -240,6 +240,10 @@ func (d *Decoder) directSpatial(addr int32, n *neighbors, x, y, w, h int) {
 		step = 8
 	}
 
+	merge := step == 8 && w == 16 && h == 16
+
+	var parts [4]mvInfo
+
 	for j := y; j < y+h; j += step {
 		for i := x; i < x+w; i += step {
 			m := mvInfo{refIdx: refIdx}
@@ -266,7 +270,34 @@ func (d *Decoder) directSpatial(addr int32, n *neighbors, x, y, w, h int) {
 				}
 			}
 
+			if merge {
+				parts[(j-y)/8*2+(i-x)/8] = m
+
+				continue
+			}
+
 			d.predictPart(addr, i, j, step, step, m)
+		}
+	}
+
+	if merge {
+		d.predictQuads(addr, x, y, &parts)
+	}
+}
+
+func (d *Decoder) predictQuads(addr int32, x, y int, p *[4]mvInfo) {
+	switch {
+	case p[0].equal(&p[1]) && p[0].equal(&p[2]) && p[0].equal(&p[3]):
+		d.predictPart(addr, x, y, 16, 16, p[0])
+	case p[0].equal(&p[1]) && p[2].equal(&p[3]):
+		d.predictPart(addr, x, y, 16, 8, p[0])
+		d.predictPart(addr, x, y+8, 16, 8, p[2])
+	case p[0].equal(&p[2]) && p[1].equal(&p[3]):
+		d.predictPart(addr, x, y, 8, 16, p[0])
+		d.predictPart(addr, x+8, y, 8, 16, p[1])
+	default:
+		for k := range 4 {
+			d.predictPart(addr, x+k%2*8, y+k/2*8, 8, 8, p[k])
 		}
 	}
 }
@@ -280,6 +311,10 @@ func (d *Decoder) directTemporal(addr int32, x, y, w, h int) {
 		step = 8
 	}
 
+	merge := step == 8 && w == 16 && h == 16
+
+	var parts [4]mvInfo
+
 	for j := y; j < y+h; j += step {
 		for i := x; i < x+w; i += step {
 			m := d.temporalAt(addr, i, j)
@@ -290,8 +325,18 @@ func (d *Decoder) directTemporal(addr int32, x, y, w, h int) {
 				}
 			}
 
+			if merge {
+				parts[(j-y)/8*2+(i-x)/8] = m
+
+				continue
+			}
+
 			d.predictPart(addr, i, j, step, step, m)
 		}
+	}
+
+	if merge {
+		d.predictQuads(addr, x, y, &parts)
 	}
 }
 
