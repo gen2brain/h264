@@ -212,6 +212,7 @@ type stream struct {
 
 	mu       sync.Mutex
 	freeBufs []frameBufs
+	workers  []*Decoder
 	sem      chan struct{}
 	wg       sync.WaitGroup
 	failed   error

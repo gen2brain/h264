@@ -263,7 +263,8 @@ func (d *Decoder) dispatch() error {
 
 	d.holdRefs()
 
-	w := *d
+	w := d.takeWorker()
+	*w = *d
 	w.bufs = d.dropBufs()
 
 	d.sem <- struct{}{}
@@ -280,9 +281,36 @@ func (d *Decoder) dispatch() error {
 
 		w.releaseRefs()
 		w.stream.putBufs(w.bufs)
+		w.stream.putWorker(w)
 	}()
 
 	return nil
+}
+
+func (s *stream) takeWorker() *Decoder {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if n := len(s.workers); n > 0 {
+		w := s.workers[n-1]
+		s.workers = s.workers[:n-1]
+
+		return w
+	}
+
+	return new(Decoder)
+}
+
+func (s *stream) putWorker(w *Decoder) {
+	*w = Decoder{}
+
+	s.mu.Lock()
+
+	if len(s.workers) < 16 {
+		s.workers = append(s.workers, w)
+	}
+
+	s.mu.Unlock()
 }
 
 func (s *stream) setFailed(err error) {
