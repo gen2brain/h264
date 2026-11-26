@@ -1150,3 +1150,111 @@ TEXT ·deblockLuma16ColStrongAVX2(SB), NOSPLIT, $0-24
 
 	VZEROUPPER
 	RET
+
+#define CLIPC16 \
+	MOVL         R11, X7           \
+	VPBROADCASTW X7, X7            \
+	VPXOR        X8, X8, X8        \
+	VPMAXSW      X8, X1, X1        \
+	VPMINSW      X7, X1, X1        \
+	VPMAXSW      X8, X2, X2        \
+	VPMINSW      X7, X2, X2
+
+// func deblockChroma16RowAVX2(pix *uint16, stride int, tc uint64, alpha, beta, maxVal int32)
+TEXT ·deblockChroma16RowAVX2(SB), NOSPLIT, $0-36
+	MOVQ pix+0(FP), DI
+	MOVQ stride+8(FP), SI
+	SHLQ $1, SI
+
+	MOVQ DI, R8
+	SUBQ SI, R8
+	MOVQ R8, R9
+	SUBQ SI, R9
+
+	LEAQ (DI)(SI*1), R10
+
+	MOVOU (R9), X0
+	MOVOU (R8), X1
+	MOVOU (DI), X2
+	MOVOU (R10), X3
+
+	CHROMASETUP
+
+	CHROMA
+
+	MOVL maxVal+32(FP), R11
+
+	CLIPC16
+
+	MOVOU X1, (R8)
+	MOVOU X2, (DI)
+
+	RET
+
+// func deblockChroma16ColAVX2(pix *uint16, stride int, tc uint64, alpha, beta, maxVal int32)
+TEXT ·deblockChroma16ColAVX2(SB), NOSPLIT, $0-36
+	MOVQ pix+0(FP), DI
+	MOVQ stride+8(FP), SI
+	SHLQ $1, SI
+
+	LEAQ -4(DI), DX
+
+	MOVQ DX, AX
+	MOVQ (AX), X8
+	MOVQ (AX)(SI*1), X9
+	LEAQ (AX)(SI*2), AX
+	MOVQ (AX), X10
+	MOVQ (AX)(SI*1), X11
+	LEAQ (AX)(SI*2), AX
+	MOVQ (AX), X12
+	MOVQ (AX)(SI*1), X13
+	LEAQ (AX)(SI*2), AX
+	MOVQ (AX), X14
+	MOVQ (AX)(SI*1), X15
+
+	VPUNPCKLWD X9, X8, X0
+	VPUNPCKLWD X11, X10, X1
+	VPUNPCKLWD X13, X12, X2
+	VPUNPCKLWD X15, X14, X3
+
+	VPUNPCKLDQ X1, X0, X8
+	VPUNPCKHDQ X1, X0, X9
+	VPUNPCKLDQ X3, X2, X10
+	VPUNPCKHDQ X3, X2, X11
+
+	VPUNPCKLQDQ X10, X8, X0
+	VPUNPCKHQDQ X10, X8, X1
+	VPUNPCKLQDQ X11, X9, X2
+	VPUNPCKHQDQ X11, X9, X3
+
+	CHROMASETUP
+
+	CHROMA
+
+	MOVL maxVal+32(FP), R11
+
+	CLIPC16
+
+	VPUNPCKLWD X1, X0, X8
+	VPUNPCKHWD X1, X0, X9
+	VPUNPCKLWD X3, X2, X10
+	VPUNPCKHWD X3, X2, X11
+
+	VPUNPCKLDQ X10, X8, X12
+	VPUNPCKHDQ X10, X8, X13
+	VPUNPCKLDQ X11, X9, X14
+	VPUNPCKHDQ X11, X9, X15
+
+	MOVQ   X12, (DX)
+	MOVHPS X12, (DX)(SI*1)
+	LEAQ   (DX)(SI*2), DX
+	MOVQ   X13, (DX)
+	MOVHPS X13, (DX)(SI*1)
+	LEAQ   (DX)(SI*2), DX
+	MOVQ   X14, (DX)
+	MOVHPS X14, (DX)(SI*1)
+	LEAQ   (DX)(SI*2), DX
+	MOVQ   X15, (DX)
+	MOVHPS X15, (DX)(SI*1)
+
+	RET

@@ -194,6 +194,76 @@ func testDeblockLuma(t *testing.T, column bool) {
 	}
 }
 
+func testDeblockChroma16(t *testing.T, column bool) {
+	t.Helper()
+
+	k, pStep, step := deblockChroma16RowAsm, -48, 1
+	if column {
+		k, pStep, step = deblockChroma16ColAsm, -1, 48
+	}
+
+	if k == nil {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(11, 12))
+
+	const (
+		stride = 48
+		rows   = 24
+		off    = 5*stride + 6
+	)
+
+	for depth := 9; depth <= 12; depth++ {
+		shift := uint32(depth - 8)
+		maxVal := int32(1)<<depth - 1
+
+		for _, center := range []int{1 << (depth - 1), 0, int(maxVal)} {
+			for _, spread := range []int{2, 8, 40, 255, 1 << depth} {
+				for _, idx := range []int{16, 20, 24, 30, 36, 39, 44, 47, 51} {
+					e := edgeParams{
+						alphaC:  int32(alphaTable[idx]) << shift,
+						betaC:   int32(betaTable[idx]) << shift,
+						indexAC: idx,
+						shiftC:  shift,
+						maxC:    maxVal,
+					}
+
+					for _, bs := range [][4]int32{
+						{0, 0, 0, 0}, {1, 0, 2, 3}, {3, 3, 3, 3}, {4, 4, 4, 4},
+						{2, 0, 0, 1}, {0, 3, 0, 2}, {4, 0, 4, 0}, {3, 2, 1, 0},
+					} {
+						base := make([]uint16, stride*rows)
+						for i := range base {
+							base[i] = uint16(clip3(0, maxVal, int32(center+rng.IntN(2*spread+1)-spread)))
+						}
+
+						want := append([]uint16(nil), base...)
+						got := append([]uint16(nil), base...)
+
+						b := bs
+
+						filterChromaEdge16Go(want, off, pStep, step, &b, &e)
+						k(&got[off], stride, chromaStrengths(&b, &e), e.alphaC, e.betaC, e.maxC)
+
+						for i := range want {
+							if want[i] != got[i] {
+								t.Fatalf("%d-bit, center %d, spread %d, index %d, bS %v: sample %d is %d, want %d",
+									depth, center, spread, idx, bs, i, got[i], want[i])
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestDeblockChroma16Asm(t *testing.T) {
+	t.Run("row", func(t *testing.T) { testDeblockChroma16(t, false) })
+	t.Run("col", func(t *testing.T) { testDeblockChroma16(t, true) })
+}
+
 func TestDeblockLuma16Asm(t *testing.T) {
 	t.Run("row", func(t *testing.T) { testDeblockLuma16(t, false) })
 	t.Run("col", func(t *testing.T) { testDeblockLuma16(t, true) })

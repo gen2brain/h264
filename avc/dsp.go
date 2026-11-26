@@ -15,6 +15,10 @@ var deblockLuma16RowStrongAsm func(pix *uint16, stride int, alpha, beta int32)
 
 var deblockLuma16ColStrongAsm func(pix *uint16, stride int, alpha, beta int32)
 
+var deblockChroma16RowAsm func(pix *uint16, stride int, tc uint64, alpha, beta, maxVal int32)
+
+var deblockChroma16ColAsm func(pix *uint16, stride int, tc uint64, alpha, beta, maxVal int32)
+
 // mcTapHAsm and mcTapVAsm are the six-tap half-sample filter of 8.4.2.2.1,
 // averaged with the integer sample at avg when that is not negative.
 var (

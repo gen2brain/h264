@@ -570,6 +570,22 @@ func filterChromaEdge16(pix []uint16, off, pStep, step int, bs *[4]int32, e *edg
 	if e.alphaC == 0 {
 		return
 	}
+
+	k, stride := deblockChroma16RowAsm, -pStep
+	if step != 1 {
+		k, stride = deblockChroma16ColAsm, step
+	}
+
+	if k != nil && e.maxC <= 4095 {
+		k(&pix[off], stride, chromaStrengths(bs, e), e.alphaC, e.betaC, e.maxC)
+
+		return
+	}
+
+	filterChromaEdge16Go(pix, off, pStep, step, bs, e)
+}
+
+func filterChromaEdge16Go(pix []uint16, off, pStep, step int, bs *[4]int32, e *edgeParams) {
 	for g, bS := range bs {
 		if bS != 0 {
 			o := off + 2*g*step

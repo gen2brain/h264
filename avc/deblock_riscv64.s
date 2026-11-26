@@ -299,11 +299,10 @@ cols:
 	VMANDMM   V10, V10, V0       \
 	VMERGEVVM V17, V3, V0, V3    \
 	VMERGEVVM V18, V4, V0, V4    \
-	MOV       $255, X25          \
 	VMAXVX    X0, V3, V3         \
-	VMINVX    X25, V3, V3        \
+	VMINVX    X30, V3, V3        \
 	VMAXVX    X0, V4, V4         \
-	VMINVX    X25, V4, V4
+	VMINVX    X30, V4, V4
 
 // func deblockChromaRowRVV(pix *uint8, stride int, tc uint64, alpha, beta int32)
 //
@@ -321,6 +320,7 @@ TEXT ·deblockChromaRowRVV(SB), NOSPLIT, $0-32
 
 	UNPACK
 
+	MOV $255, X30
 	MOV $8, X31
 	MOV $0, X26
 
@@ -374,6 +374,7 @@ TEXT ·deblockChromaColRVV(SB), NOSPLIT, $0-32
 
 	UNPACK
 
+	MOV $255, X30
 	MOV $8, X31
 	MOV $0, X26
 
@@ -866,5 +867,100 @@ scols16:
 
 	SUB  X28, X31
 	BNEZ X31, scols16
+
+	RET
+
+// func deblockChroma16RowRVV(pix *uint16, stride int, tc uint64, alpha, beta, maxVal int32)
+TEXT ·deblockChroma16RowRVV(SB), NOSPLIT, $0-36
+	MOV  pix+0(FP), X10
+	MOV  stride+8(FP), X11
+	MOV  tc+16(FP), X12
+	MOVW alpha+24(FP), X13
+	MOVW beta+28(FP), X14
+	MOVW maxVal+32(FP), X30
+
+	SLLI $1, X11
+
+	SUB X11, X10, X16
+	SUB X11, X16, X17
+	ADD X11, X10, X19
+
+	UNPACK
+
+	MOV $8, X31
+	MOV $0, X26
+
+crows16:
+	VSETVLI X31, E16, M1, TA, MA, X28
+
+	CTCSPREAD
+
+	VLE16V (X17), V2
+	VLE16V (X16), V3
+	VLE16V (X10), V4
+	VLE16V (X19), V5
+
+	CHROMA
+
+	VSE16V V3, (X16)
+	VSE16V V4, (X10)
+
+	SLLI $1, X28, X5
+	ADD  X5, X10
+	ADD  X5, X16
+	ADD  X5, X17
+	ADD  X5, X19
+	ADD  X28, X26
+
+	SUB  X28, X31
+	BNEZ X31, crows16
+
+	RET
+
+// func deblockChroma16ColRVV(pix *uint16, stride int, tc uint64, alpha, beta, maxVal int32)
+TEXT ·deblockChroma16ColRVV(SB), NOSPLIT, $0-36
+	MOV  pix+0(FP), X10
+	MOV  stride+8(FP), X11
+	MOV  tc+16(FP), X12
+	MOVW alpha+24(FP), X13
+	MOVW beta+28(FP), X14
+	MOVW maxVal+32(FP), X30
+
+	SLLI $1, X11
+
+	ADD $-2, X10, X16
+	ADD $-4, X10, X17
+	ADD $2, X10, X19
+
+	UNPACK
+
+	MOV $8, X31
+	MOV $0, X26
+
+ccols16:
+	VSETVLI X31, E16, M1, TA, MA, X28
+
+	CTCSPREAD
+
+	VLSE16V (X17), X11, V2
+	VLSE16V (X16), X11, V3
+	VLSE16V (X10), X11, V4
+	VLSE16V (X19), X11, V5
+
+	CHROMA
+
+	VSSE16V V3, X11, (X16)
+	VSSE16V V4, X11, (X10)
+
+	MUL X28, X11, X29
+
+	ADD X29, X10
+	ADD X29, X16
+	ADD X29, X17
+	ADD X29, X19
+	ADD X28, X26
+
+	SUB  X28, X31
+	BNEZ X31, ccols16
 
 	RET

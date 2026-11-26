@@ -28,6 +28,12 @@ func deblockLuma16RowStrongRVV(pix *uint16, stride int, alpha, beta int32)
 func deblockLuma16ColStrongRVV(pix *uint16, stride int, alpha, beta int32)
 
 //go:noescape
+func deblockChroma16RowRVV(pix *uint16, stride int, tc uint64, alpha, beta, maxVal int32)
+
+//go:noescape
+func deblockChroma16ColRVV(pix *uint16, stride int, tc uint64, alpha, beta, maxVal int32)
+
+//go:noescape
 func deblockLumaColRVV(pix *uint8, stride int, tc0 uint64, alpha, beta int32)
 
 //go:noescape
@@ -123,6 +129,8 @@ func dspInit() {
 	deblockLuma16ColAsm = deblockLuma16ColRVV
 	deblockLuma16RowStrongAsm = deblockLuma16RowStrongRVV
 	deblockLuma16ColStrongAsm = deblockLuma16ColStrongRVV
+	deblockChroma16RowAsm = deblockChroma16RowRVV
+	deblockChroma16ColAsm = deblockChroma16ColRVV
 	deblockLumaColAsm = deblockLumaColRVV
 
 	deblockLumaRowStrongAsm = deblockLumaRowStrongRVV
