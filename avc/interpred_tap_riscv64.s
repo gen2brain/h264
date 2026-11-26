@@ -429,3 +429,336 @@ qnext:
 	BNEZ X17, qrows
 
 	RET
+
+#define TAP6M2 \
+	VADDVV V8, V6, V14   \
+	VSLLVI $2, V14, V14  \
+	VADDVV V10, V4, V16  \
+	VSUBVV V16, V14, V14 \
+	VSLLVI $2, V14, V16  \
+	VADDVV V16, V14, V14 \
+	VADDVV V12, V2, V16  \
+	VADDVV V16, V14, V14
+
+#define ROUND16 \
+	MOV    $16, X25      \
+	VADDVX X25, V14, V14 \
+	VSRAVI $5, V14, V14  \
+	VMAXVX X0, V14, V14  \
+	VMINVX X30, V14, V14
+
+#define AVG16(addr) \
+	VLE16V    (addr), V20   \
+	VZEXTVF2  V20, V18      \
+	VADDVV    V18, V14, V14 \
+	VADDVI    $1, V14, V14  \
+	VSRLVI    $1, V14, V14
+
+#define STORE16(addr) \
+	VSETVLI   X28, E16, M1, TA, MA, X29 \
+	VNCLIPUWI $0, V14, V20              \
+	VSE16V    V20, (addr)
+
+#define HLOAD16(base) \
+	ADD      $-4, base, X26 \
+	VLE16V   (X26), V20     \
+	VZEXTVF2 V20, V2        \
+	ADD      $-2, base, X26 \
+	VLE16V   (X26), V20     \
+	VZEXTVF2 V20, V4        \
+	VLE16V   (base), V20    \
+	VZEXTVF2 V20, V6        \
+	ADD      $2, base, X26  \
+	VLE16V   (X26), V20     \
+	VZEXTVF2 V20, V8        \
+	ADD      $4, base, X26  \
+	VLE16V   (X26), V20     \
+	VZEXTVF2 V20, V10       \
+	ADD      $6, base, X26  \
+	VLE16V   (X26), V20     \
+	VZEXTVF2 V20, V12
+
+#define VLOAD16(base) \
+	SUB      X6, base, X26  \
+	VLE16V   (X26), V20     \
+	VZEXTVF2 V20, V2        \
+	SUB      X13, base, X26 \
+	VLE16V   (X26), V20     \
+	VZEXTVF2 V20, V4        \
+	VLE16V   (base), V20    \
+	VZEXTVF2 V20, V6        \
+	ADD      X13, base, X26 \
+	VLE16V   (X26), V20     \
+	VZEXTVF2 V20, V8        \
+	ADD      X6, base, X26  \
+	VLE16V   (X26), V20     \
+	VZEXTVF2 V20, V10       \
+	ADD      X5, base, X26  \
+	VLE16V   (X26), V20     \
+	VZEXTVF2 V20, V12
+
+// func mcTapH16RVV(dst *uint16, dstStride int, src *uint16, srcStride, w, h, avg, maxVal int)
+TEXT ·mcTapH16RVV(SB), NOSPLIT, $0-64
+	MOV dst+0(FP), X10
+	MOV dstStride+8(FP), X11
+	MOV src+16(FP), X12
+	MOV srcStride+24(FP), X13
+	MOV w+32(FP), X14
+	MOV h+40(FP), X15
+	MOV avg+48(FP), X16
+	MOV maxVal+56(FP), X30
+
+	SLLI $1, X11
+	SLLI $1, X13
+	SLLI $1, X16
+
+hrows16:
+	MOV X12, X18
+	ADD X16, X12, X23
+	MOV X10, X24
+	MOV X14, X31
+
+hchunk16:
+	VSETVLI X31, E32, M2, TA, MA, X28
+
+	HLOAD16(X18)
+	TAP6M2
+	ROUND16
+
+	BLTZ X16, hstore16
+	AVG16(X23)
+
+hstore16:
+	STORE16(X24)
+
+	SLLI $1, X28, X26
+	ADD  X26, X18
+	ADD  X26, X23
+	ADD  X26, X24
+
+	SUB  X28, X31
+	BNEZ X31, hchunk16
+
+	ADD  X13, X12
+	ADD  X11, X10
+	ADD  $-1, X15
+	BNEZ X15, hrows16
+
+	RET
+
+// func mcTapV16RVV(dst *uint16, dstStride int, src *uint16, srcStride, w, h, avg, maxVal int)
+TEXT ·mcTapV16RVV(SB), NOSPLIT, $0-64
+	MOV dst+0(FP), X10
+	MOV dstStride+8(FP), X11
+	MOV src+16(FP), X12
+	MOV srcStride+24(FP), X13
+	MOV w+32(FP), X14
+	MOV h+40(FP), X15
+	MOV avg+48(FP), X16
+	MOV maxVal+56(FP), X30
+
+	SLLI $1, X11
+	SLLI $1, X13
+	ADD  X13, X13, X6
+	ADD  X13, X6, X5
+	MUL  X13, X16, X7
+
+vrows16:
+	MOV X12, X18
+	ADD X7, X12, X23
+	MOV X10, X24
+	MOV X14, X31
+
+vchunk16:
+	VSETVLI X31, E32, M2, TA, MA, X28
+
+	VLOAD16(X18)
+	TAP6M2
+	ROUND16
+
+	BLTZ X16, vstore16
+	AVG16(X23)
+
+vstore16:
+	STORE16(X24)
+
+	SLLI $1, X28, X26
+	ADD  X26, X18
+	ADD  X26, X23
+	ADD  X26, X24
+
+	SUB  X28, X31
+	BNEZ X31, vchunk16
+
+	ADD  X13, X12
+	ADD  X11, X10
+	ADD  $-1, X15
+	BNEZ X15, vrows16
+
+	RET
+
+// func mcDiag16RVV(dst *uint16, dstStride int, src *uint16, srcStride, w, h, dx, dy, maxVal int)
+TEXT ·mcDiag16RVV(SB), NOSPLIT, $0-72
+	MOV dst+0(FP), X10
+	MOV dstStride+8(FP), X11
+	MOV src+16(FP), X12
+	MOV srcStride+24(FP), X13
+	MOV w+32(FP), X14
+	MOV h+40(FP), X15
+	MOV dx+48(FP), X16
+	MOV dy+56(FP), X17
+	MOV maxVal+64(FP), X30
+
+	SLLI $1, X11
+	SLLI $1, X13
+	ADD  X13, X13, X6
+	ADD  X13, X6, X5
+
+	MUL  X13, X17, X17
+	ADD  X12, X17, X8
+	SLLI $1, X16
+	ADD  X12, X16, X9
+
+drows16:
+	MOV X8, X18
+	MOV X9, X19
+	MOV X10, X24
+	MOV X14, X31
+
+dchunk16:
+	VSETVLI X31, E32, M2, TA, MA, X28
+
+	HLOAD16(X18)
+	TAP6M2
+	ROUND16
+	VMVVV V14, V24
+
+	VLOAD16(X19)
+	TAP6M2
+	ROUND16
+
+	VADDVV V24, V14, V14
+	VADDVI $1, V14, V14
+	VSRLVI $1, V14, V14
+
+	STORE16(X24)
+
+	SLLI $1, X28, X26
+	ADD  X26, X18
+	ADD  X26, X19
+	ADD  X26, X24
+
+	SUB  X28, X31
+	BNEZ X31, dchunk16
+
+	ADD  X13, X8
+	ADD  X13, X9
+	ADD  X11, X10
+	ADD  $-1, X15
+	BNEZ X15, drows16
+
+	RET
+
+// func mcTapHV16RVV(dst *uint16, dstStride int, src *uint16, srcStride int, inter *int32, avg *uint16, w, h, maxVal int)
+TEXT ·mcTapHV16RVV(SB), NOSPLIT, $0-72
+	MOV dst+0(FP), X10
+	MOV dstStride+8(FP), X11
+	MOV src+16(FP), X12
+	MOV srcStride+24(FP), X13
+	MOV inter+32(FP), X14
+	MOV avg+40(FP), X15
+	MOV w+48(FP), X16
+	MOV h+56(FP), X17
+	MOV maxVal+64(FP), X30
+
+	SLLI $1, X11
+	SLLI $1, X13
+	SUB  X13, X12
+	SUB  X13, X12
+
+	ADD $5, X17, X5
+	MOV X14, X24
+
+pass16:
+	MOV X12, X18
+	MOV X24, X19
+	MOV X16, X31
+
+pchunk16:
+	VSETVLI X31, E32, M2, TA, MA, X28
+
+	HLOAD16(X18)
+	TAP6M2
+	VSE32V V14, (X19)
+
+	SLLI $1, X28, X26
+	ADD  X26, X18
+	SLLI $2, X28, X26
+	ADD  X26, X19
+
+	SUB  X28, X31
+	BNEZ X31, pchunk16
+
+	ADD  X13, X12
+	ADD  $64, X24
+	ADD  $-1, X5
+	BNEZ X5, pass16
+
+	MOV X14, X6
+
+qrows16:
+	MOV X6, X7
+	MOV X10, X8
+	MOV X15, X9
+	MOV X16, X31
+
+qcols16:
+	VSETVLI X31, E32, M2, TA, MA, X28
+
+	VLE32V (X7), V2
+	ADD    $64, X7, X26
+	VLE32V (X26), V4
+	ADD    $128, X7, X26
+	VLE32V (X26), V6
+	ADD    $192, X7, X26
+	VLE32V (X26), V8
+	ADD    $256, X7, X26
+	VLE32V (X26), V10
+	ADD    $320, X7, X26
+	VLE32V (X26), V12
+
+	TAP6M2
+
+	MOV    $512, X25
+	VADDVX X25, V14, V14
+	VSRAVI $10, V14, V14
+	VMAXVX X0, V14, V14
+	VMINVX X30, V14, V14
+
+	BEQZ X15, qstore16
+	AVG16(X9)
+
+qstore16:
+	STORE16(X8)
+
+	SLLI $2, X28, X26
+	ADD  X26, X7
+	SLLI $1, X28, X26
+	ADD  X26, X8
+	ADD  X26, X9
+
+	SUB  X28, X31
+	BNEZ X31, qcols16
+
+	ADD  $64, X6
+	ADD  X11, X10
+
+	BEQZ X15, qnext16
+	SLLI $1, X16, X26
+	ADD  X26, X15
+
+qnext16:
+	ADD  $-1, X17
+	BNEZ X17, qrows16
+
+	RET

@@ -7,6 +7,13 @@ var mcCopy16Asm func(dst *uint16, dstStride int, src *uint16, srcStride, w, h in
 
 var combineAvg16Asm func(dst *uint16, dstStride int, a, b *uint16, w, h int)
 
+var (
+	mcTapH16Asm  func(dst *uint16, dstStride int, src *uint16, srcStride, w, h, avg, maxVal int)
+	mcTapV16Asm  func(dst *uint16, dstStride int, src *uint16, srcStride, w, h, avg, maxVal int)
+	mcDiag16Asm  func(dst *uint16, dstStride int, src *uint16, srcStride, w, h, dx, dy, maxVal int)
+	mcTapHV16Asm func(dst *uint16, dstStride int, src *uint16, srcStride int, inter *int32, avg *uint16, w, h, maxVal int)
+)
+
 var deblockLuma16RowAsm func(pix *uint16, stride int, tc0 uint64, alpha, beta, maxVal int32)
 
 var deblockLuma16ColAsm func(pix *uint16, stride int, tc0 uint64, alpha, beta, maxVal int32)

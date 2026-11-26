@@ -665,3 +665,509 @@ rownext:
 
 	VZEROUPPER
 	RET
+
+DATA tapk15<>+0(SB)/8, $0xfffb0001fffb0001
+DATA tapk15<>+8(SB)/8, $0xfffb0001fffb0001
+DATA tapk15<>+16(SB)/8, $0xfffb0001fffb0001
+DATA tapk15<>+24(SB)/8, $0xfffb0001fffb0001
+GLOBL tapk15<>(SB), RODATA|NOPTR, $32
+
+DATA tapk20<>+0(SB)/8, $0x0014001400140014
+DATA tapk20<>+8(SB)/8, $0x0014001400140014
+DATA tapk20<>+16(SB)/8, $0x0014001400140014
+DATA tapk20<>+24(SB)/8, $0x0014001400140014
+GLOBL tapk20<>(SB), RODATA|NOPTR, $32
+
+DATA tapk51<>+0(SB)/8, $0x0001fffb0001fffb
+DATA tapk51<>+8(SB)/8, $0x0001fffb0001fffb
+DATA tapk51<>+16(SB)/8, $0x0001fffb0001fffb
+DATA tapk51<>+24(SB)/8, $0x0001fffb0001fffb
+GLOBL tapk51<>(SB), RODATA|NOPTR, $32
+
+DATA tapd16<>+0(SB)/8, $0x0000001000000010
+DATA tapd16<>+8(SB)/8, $0x0000001000000010
+DATA tapd16<>+16(SB)/8, $0x0000001000000010
+DATA tapd16<>+24(SB)/8, $0x0000001000000010
+GLOBL tapd16<>(SB), RODATA|NOPTR, $32
+
+DATA tapd512<>+0(SB)/8, $0x0000020000000200
+DATA tapd512<>+8(SB)/8, $0x0000020000000200
+DATA tapd512<>+16(SB)/8, $0x0000020000000200
+DATA tapd512<>+24(SB)/8, $0x0000020000000200
+GLOBL tapd512<>(SB), RODATA|NOPTR, $32
+
+#define TAPW(lo, hi, a, b, c, d, e, f, t, k1, k2, k3) \
+	VPUNPCKLWD b, a, lo   \
+	VPMADDWD   k1, lo, lo \
+	VPUNPCKLWD d, c, t    \
+	VPMADDWD   k2, t, t   \
+	VPADDD     t, lo, lo  \
+	VPUNPCKLWD f, e, t    \
+	VPMADDWD   k3, t, t   \
+	VPADDD     t, lo, lo  \
+	VPUNPCKHWD b, a, hi   \
+	VPMADDWD   k1, hi, hi \
+	VPUNPCKHWD d, c, t    \
+	VPMADDWD   k2, t, t   \
+	VPADDD     t, hi, hi  \
+	VPUNPCKHWD f, e, t    \
+	VPMADDWD   k3, t, t   \
+	VPADDD     t, hi, hi
+
+#define RNDW(lo, hi, c, n, max) \
+	VPADDD    c, lo, lo   \
+	VPSRAD    $n, lo, lo  \
+	VPADDD    c, hi, hi   \
+	VPSRAD    $n, hi, hi  \
+	VPACKUSDW hi, lo, lo  \
+	VPMINUW   max, lo, lo
+
+#define LOADH16(op, a, b, c, d, e, f) \
+	op -4(SI), a \
+	op -2(SI), b \
+	op (SI), c   \
+	op 2(SI), d  \
+	op 4(SI), e  \
+	op 6(SI), f
+
+#define LOADV16(op, a, b, c, d, e, f) \
+	op (BX), a          \
+	op (BX)(R11*1), b   \
+	op (BX)(R11*2), c   \
+	op (CX), d          \
+	op (CX)(R11*1), e   \
+	op (CX)(R11*2), f
+
+#define VROWS \
+	MOVQ SI, BX              \
+	SUBQ R11, BX             \
+	SUBQ R11, BX             \
+	LEAQ (SI)(R11*1), CX
+
+#define TAPCONST \
+	VMOVDQU tapk15<>(SB), Y14 \
+	VMOVDQU tapk20<>(SB), Y13 \
+	VMOVDQU tapk51<>(SB), Y12 \
+	VMOVDQU tapd16<>(SB), Y15 \
+	VMOVQ   AX, X11           \
+	VPBROADCASTW X11, Y11
+
+// func mcTapH16AVX2(dst *uint16, dstStride int, src *uint16, srcStride, w, h, avg, maxVal int)
+TEXT ·mcTapH16AVX2(SB), NOSPLIT, $0-64
+	MOVQ dst+0(FP), DI
+	MOVQ dstStride+8(FP), R10
+	SHLQ $1, R10
+	MOVQ src+16(FP), SI
+	MOVQ srcStride+24(FP), R11
+	SHLQ $1, R11
+	MOVQ w+32(FP), R8
+	MOVQ h+40(FP), R9
+	MOVQ avg+48(FP), DX
+	MOVQ maxVal+56(FP), AX
+
+	TAPCONST
+
+	CMPQ R8, $16
+	JEQ  h16w
+	CMPQ R8, $8
+	JEQ  h8w
+
+h4w:
+	LOADH16(VMOVQ, X0, X1, X2, X3, X4, X5)
+	TAPW(X6, X7, X0, X1, X2, X3, X4, X5, X8, X14, X13, X12)
+	RNDW(X6, X7, X15, 5, X11)
+
+	CMPQ DX, $0
+	JLT  h4wstore
+
+	VMOVQ  (SI)(DX*2), X8
+	VPAVGW X8, X6, X6
+
+h4wstore:
+	VMOVQ X6, (DI)
+
+	ADDQ R11, SI
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  h4w
+
+	VZEROUPPER
+	RET
+
+h8w:
+	LOADH16(VMOVDQU, X0, X1, X2, X3, X4, X5)
+	TAPW(X6, X7, X0, X1, X2, X3, X4, X5, X8, X14, X13, X12)
+	RNDW(X6, X7, X15, 5, X11)
+
+	CMPQ DX, $0
+	JLT  h8wstore
+
+	VMOVDQU (SI)(DX*2), X8
+	VPAVGW  X8, X6, X6
+
+h8wstore:
+	VMOVDQU X6, (DI)
+
+	ADDQ R11, SI
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  h8w
+
+	VZEROUPPER
+	RET
+
+h16w:
+	LOADH16(VMOVDQU, Y0, Y1, Y2, Y3, Y4, Y5)
+	TAPW(Y6, Y7, Y0, Y1, Y2, Y3, Y4, Y5, Y8, Y14, Y13, Y12)
+	RNDW(Y6, Y7, Y15, 5, Y11)
+
+	CMPQ DX, $0
+	JLT  h16wstore
+
+	VMOVDQU (SI)(DX*2), Y8
+	VPAVGW  Y8, Y6, Y6
+
+h16wstore:
+	VMOVDQU Y6, (DI)
+
+	ADDQ R11, SI
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  h16w
+
+	VZEROUPPER
+	RET
+
+// func mcTapV16AVX2(dst *uint16, dstStride int, src *uint16, srcStride, w, h, avg, maxVal int)
+TEXT ·mcTapV16AVX2(SB), NOSPLIT, $0-64
+	MOVQ dst+0(FP), DI
+	MOVQ dstStride+8(FP), R10
+	SHLQ $1, R10
+	MOVQ src+16(FP), SI
+	MOVQ srcStride+24(FP), R11
+	SHLQ $1, R11
+	MOVQ w+32(FP), R8
+	MOVQ h+40(FP), R9
+	MOVQ avg+48(FP), DX
+	MOVQ maxVal+56(FP), AX
+
+	TAPCONST
+
+	CMPQ  DX, $0
+	JLT   vstart
+	IMULQ R11, DX
+
+vstart:
+	CMPQ R8, $16
+	JEQ  v16w
+	CMPQ R8, $8
+	JEQ  v8w
+
+v4w:
+	VROWS
+	LOADV16(VMOVQ, X0, X1, X2, X3, X4, X5)
+	TAPW(X6, X7, X0, X1, X2, X3, X4, X5, X8, X14, X13, X12)
+	RNDW(X6, X7, X15, 5, X11)
+
+	CMPQ DX, $0
+	JLT  v4wstore
+
+	VMOVQ  (SI)(DX*1), X8
+	VPAVGW X8, X6, X6
+
+v4wstore:
+	VMOVQ X6, (DI)
+
+	ADDQ R11, SI
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  v4w
+
+	VZEROUPPER
+	RET
+
+v8w:
+	VROWS
+	LOADV16(VMOVDQU, X0, X1, X2, X3, X4, X5)
+	TAPW(X6, X7, X0, X1, X2, X3, X4, X5, X8, X14, X13, X12)
+	RNDW(X6, X7, X15, 5, X11)
+
+	CMPQ DX, $0
+	JLT  v8wstore
+
+	VMOVDQU (SI)(DX*1), X8
+	VPAVGW  X8, X6, X6
+
+v8wstore:
+	VMOVDQU X6, (DI)
+
+	ADDQ R11, SI
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  v8w
+
+	VZEROUPPER
+	RET
+
+v16w:
+	VROWS
+	LOADV16(VMOVDQU, Y0, Y1, Y2, Y3, Y4, Y5)
+	TAPW(Y6, Y7, Y0, Y1, Y2, Y3, Y4, Y5, Y8, Y14, Y13, Y12)
+	RNDW(Y6, Y7, Y15, 5, Y11)
+
+	CMPQ DX, $0
+	JLT  v16wstore
+
+	VMOVDQU (SI)(DX*1), Y8
+	VPAVGW  Y8, Y6, Y6
+
+v16wstore:
+	VMOVDQU Y6, (DI)
+
+	ADDQ R11, SI
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  v16w
+
+	VZEROUPPER
+	RET
+
+// func mcDiag16AVX2(dst *uint16, dstStride int, src *uint16, srcStride, w, h, dx, dy, maxVal int)
+TEXT ·mcDiag16AVX2(SB), NOSPLIT, $0-72
+	MOVQ dst+0(FP), DI
+	MOVQ dstStride+8(FP), R10
+	SHLQ $1, R10
+	MOVQ src+16(FP), R12
+	MOVQ srcStride+24(FP), R11
+	SHLQ $1, R11
+	MOVQ w+32(FP), R8
+	MOVQ h+40(FP), R9
+	MOVQ dx+48(FP), R13
+	MOVQ dy+56(FP), R14
+	MOVQ maxVal+64(FP), AX
+
+	TAPCONST
+
+	IMULQ R11, R14
+	ADDQ  R12, R14
+	LEAQ  (R12)(R13*2), R13
+
+	CMPQ R8, $16
+	JEQ  d16w
+	CMPQ R8, $8
+	JEQ  d8w
+
+d4w:
+	MOVQ R14, SI
+	LOADH16(VMOVQ, X0, X1, X2, X3, X4, X5)
+	TAPW(X6, X7, X0, X1, X2, X3, X4, X5, X8, X14, X13, X12)
+	RNDW(X6, X7, X15, 5, X11)
+	MOVQ R13, SI
+	VROWS
+	LOADV16(VMOVQ, X0, X1, X2, X3, X4, X5)
+	TAPW(X9, X10, X0, X1, X2, X3, X4, X5, X8, X14, X13, X12)
+	RNDW(X9, X10, X15, 5, X11)
+	VPAVGW X9, X6, X6
+	VMOVQ  X6, (DI)
+
+	ADDQ R11, R13
+	ADDQ R11, R14
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  d4w
+
+	VZEROUPPER
+	RET
+
+d8w:
+	MOVQ R14, SI
+	LOADH16(VMOVDQU, X0, X1, X2, X3, X4, X5)
+	TAPW(X6, X7, X0, X1, X2, X3, X4, X5, X8, X14, X13, X12)
+	RNDW(X6, X7, X15, 5, X11)
+	MOVQ R13, SI
+	VROWS
+	LOADV16(VMOVDQU, X0, X1, X2, X3, X4, X5)
+	TAPW(X9, X10, X0, X1, X2, X3, X4, X5, X8, X14, X13, X12)
+	RNDW(X9, X10, X15, 5, X11)
+	VPAVGW  X9, X6, X6
+	VMOVDQU X6, (DI)
+
+	ADDQ R11, R13
+	ADDQ R11, R14
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  d8w
+
+	VZEROUPPER
+	RET
+
+d16w:
+	MOVQ R14, SI
+	LOADH16(VMOVDQU, Y0, Y1, Y2, Y3, Y4, Y5)
+	TAPW(Y6, Y7, Y0, Y1, Y2, Y3, Y4, Y5, Y8, Y14, Y13, Y12)
+	RNDW(Y6, Y7, Y15, 5, Y11)
+	MOVQ R13, SI
+	VROWS
+	LOADV16(VMOVDQU, Y0, Y1, Y2, Y3, Y4, Y5)
+	TAPW(Y9, Y10, Y0, Y1, Y2, Y3, Y4, Y5, Y8, Y14, Y13, Y12)
+	RNDW(Y9, Y10, Y15, 5, Y11)
+	VPAVGW  Y9, Y6, Y6
+	VMOVDQU Y6, (DI)
+
+	ADDQ R11, R13
+	ADDQ R11, R14
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  d16w
+
+	VZEROUPPER
+	RET
+
+#define TAPD(dst, base, t) \
+	VMOVDQU 128(base), dst    \
+	VPADDD  192(base), dst, dst \
+	VPSLLD  $2, dst, dst      \
+	VMOVDQU 64(base), t       \
+	VPADDD  256(base), t, t   \
+	VPSUBD  t, dst, dst       \
+	VPSLLD  $2, dst, t        \
+	VPADDD  t, dst, dst       \
+	VMOVDQU (base), t         \
+	VPADDD  320(base), t, t   \
+	VPADDD  t, dst, dst
+
+// func mcTapHV16AVX2(dst *uint16, dstStride int, src *uint16, srcStride int, inter *int32, avg *uint16, w, h, maxVal int)
+TEXT ·mcTapHV16AVX2(SB), NOSPLIT, $0-72
+	MOVQ dst+0(FP), DI
+	MOVQ dstStride+8(FP), R10
+	SHLQ $1, R10
+	MOVQ src+16(FP), SI
+	MOVQ srcStride+24(FP), R11
+	SHLQ $1, R11
+	MOVQ inter+32(FP), R12
+	MOVQ avg+40(FP), DX
+	MOVQ w+48(FP), R8
+	MOVQ h+56(FP), R9
+	MOVQ maxVal+64(FP), AX
+
+	TAPCONST
+
+	SUBQ R11, SI
+	SUBQ R11, SI
+	LEAQ 5(R9), CX
+	MOVQ R12, BX
+
+	CMPQ R8, $16
+	JEQ  hv16p1
+	CMPQ R8, $8
+	JEQ  hv8p1
+
+hv4p1:
+	LOADH16(VMOVQ, X0, X1, X2, X3, X4, X5)
+	TAPW(X6, X7, X0, X1, X2, X3, X4, X5, X8, X14, X13, X12)
+	VMOVDQU X6, (BX)
+	ADDQ    R11, SI
+	ADDQ    $64, BX
+	DECQ    CX
+	JNZ     hv4p1
+	JMP     hvp2
+
+hv8p1:
+	LOADH16(VMOVDQU, X0, X1, X2, X3, X4, X5)
+	TAPW(X6, X7, X0, X1, X2, X3, X4, X5, X8, X14, X13, X12)
+	VMOVDQU X6, (BX)
+	VMOVDQU X7, 16(BX)
+	ADDQ    R11, SI
+	ADDQ    $64, BX
+	DECQ    CX
+	JNZ     hv8p1
+	JMP     hvp2
+
+hv16p1:
+	LOADH16(VMOVDQU, Y0, Y1, Y2, Y3, Y4, Y5)
+	TAPW(Y6, Y7, Y0, Y1, Y2, Y3, Y4, Y5, Y8, Y14, Y13, Y12)
+	VMOVDQU Y6, (BX)
+	VMOVDQU Y7, 32(BX)
+	ADDQ    R11, SI
+	ADDQ    $64, BX
+	DECQ    CX
+	JNZ     hv16p1
+
+hvp2:
+	VMOVDQU tapd512<>(SB), Y15
+	SHLQ    $1, R8
+
+	CMPQ R8, $32
+	JEQ  hv16p2
+	CMPQ R8, $16
+	JEQ  hv8p2
+
+hv4p2:
+	TAPD(X6, R12, X8)
+	RNDW(X6, X7, X15, 10, X11)
+
+	TESTQ DX, DX
+	JZ    hv4store
+
+	VMOVQ  (DX), X8
+	VPAVGW X8, X6, X6
+	ADDQ   R8, DX
+
+hv4store:
+	VMOVQ X6, (DI)
+
+	ADDQ $64, R12
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  hv4p2
+
+	VZEROUPPER
+	RET
+
+hv8p2:
+	LEAQ 16(R12), R13
+	TAPD(X6, R12, X8)
+	TAPD(X7, R13, X8)
+	RNDW(X6, X7, X15, 10, X11)
+
+	TESTQ DX, DX
+	JZ    hv8store
+
+	VMOVDQU (DX), X8
+	VPAVGW  X8, X6, X6
+	ADDQ    R8, DX
+
+hv8store:
+	VMOVDQU X6, (DI)
+
+	ADDQ $64, R12
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  hv8p2
+
+	VZEROUPPER
+	RET
+
+hv16p2:
+	LEAQ 32(R12), R13
+	TAPD(Y6, R12, Y8)
+	TAPD(Y7, R13, Y8)
+	RNDW(Y6, Y7, Y15, 10, Y11)
+
+	TESTQ DX, DX
+	JZ    hv16store
+
+	VMOVDQU (DX), Y8
+	VPAVGW  Y8, Y6, Y6
+	ADDQ    R8, DX
+
+hv16store:
+	VMOVDQU Y6, (DI)
+
+	ADDQ $64, R12
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  hv16p2
+
+	VZEROUPPER
+	RET

@@ -24,13 +24,14 @@ func tap6(a, b, c, d, e, f int32) int32 {
 // mcScratch is the padded block and the two-dimensional intermediate of
 // 8.4.2.2.1. The decoder owns it so that neither escapes into a kernel call.
 type mcScratch struct {
-	pad    [21 * 21]uint8
-	cpad   [17 * 17]uint8
-	inter  [21 * 16]int16
-	part   [16 * 16]uint8
-	pad16  [21 * 21]uint16
-	cpad16 [17 * 17]uint16
-	part16 [16 * 16]uint16
+	pad     [21 * 21]uint8
+	cpad    [17 * 17]uint8
+	inter   [21 * 16]int16
+	part    [16 * 16]uint8
+	pad16   [21 * 21]uint16
+	cpad16  [17 * 17]uint16
+	part16  [16 * 16]uint16
+	inter32 [21 * 16]int32
 }
 
 // emulate is the sample repetition of 8.4.2.2.1.
@@ -156,12 +157,48 @@ func predLumaWide(sc *mcScratch, dst []uint16, off, stride int, ref []uint16, re
 
 		mcCopy(dst, off, stride, src, srcOff, srcStride, w, h)
 	case fy == 0:
+		if mcTapH16Asm != nil {
+			mcTapH16Asm(&dst[off], stride, &src[srcOff], srcStride, w, h, avgPos(fx), int(maxVal))
+
+			return
+		}
+
 		mcTapHWide(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fx), maxVal)
 	case fx == 0:
+		if mcTapV16Asm != nil {
+			mcTapV16Asm(&dst[off], stride, &src[srcOff], srcStride, w, h, avgPos(fy), int(maxVal))
+
+			return
+		}
+
 		mcTapVWide(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fy), maxVal)
 	case fx == 2 || fy == 2:
+		if mcTapHV16Asm != nil {
+			var part *uint16
+
+			switch {
+			case fx == 2 && fy == 2:
+			case fx == 2:
+				part = &sc.part16[0]
+				mcTapH16Asm(part, w, &src[srcOff+(fy>>1)*srcStride], srcStride, w, h, -1, int(maxVal))
+			default:
+				part = &sc.part16[0]
+				mcTapV16Asm(part, w, &src[srcOff+(fx>>1)], srcStride, w, h, -1, int(maxVal))
+			}
+
+			mcTapHV16Asm(&dst[off], stride, &src[srcOff], srcStride, &sc.inter32[0], part, w, h, int(maxVal))
+
+			return
+		}
+
 		mcTapHVWide(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
 	default:
+		if mcDiag16Asm != nil {
+			mcDiag16Asm(&dst[off], stride, &src[srcOff], srcStride, w, h, fx>>1, fy>>1, int(maxVal))
+
+			return
+		}
+
 		mcDiagWide(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
 	}
 }

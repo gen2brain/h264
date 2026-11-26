@@ -55,6 +55,18 @@ func mcCopy8NEON(dst *uint8, dstStride int, src *uint8, srcStride, w, h int)
 func mcCopy16NEON(dst *uint16, dstStride int, src *uint16, srcStride, w, h int)
 
 //go:noescape
+func mcTapH16NEON(dst *uint16, dstStride int, src *uint16, srcStride, w, h, avg, maxVal int)
+
+//go:noescape
+func mcTapV16NEON(dst *uint16, dstStride int, src *uint16, srcStride, w, h, avg, maxVal int)
+
+//go:noescape
+func mcDiag16NEON(dst *uint16, dstStride int, src *uint16, srcStride, w, h, dx, dy, maxVal int)
+
+//go:noescape
+func mcTapHV16NEON(dst *uint16, dstStride int, src *uint16, srcStride int, inter *int32, avg *uint16, w, h, maxVal int)
+
+//go:noescape
 func mcTapH8NEON(dst *uint8, dstStride int, src *uint8, srcStride, w, h, avg int)
 
 //go:noescape
@@ -117,6 +129,10 @@ func dspInit() {
 	mcTapVAsm = mcTapV8NEON
 	mcDiagAsm = mcDiag8NEON
 	mcTapHVAsm = mcTapHV8NEON
+	mcTapH16Asm = mcTapH16NEON
+	mcTapV16Asm = mcTapV16NEON
+	mcDiag16Asm = mcDiag16NEON
+	mcTapHV16Asm = mcTapHV16NEON
 
 	mcChromaAsm = mcChroma8NEON
 	mcLinearAsm = mcLinear8NEON

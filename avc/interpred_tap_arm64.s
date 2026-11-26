@@ -655,3 +655,451 @@ q2next:
 	CBNZ R25, q2rows
 
 	RET
+
+#define UADDL4S(Vd, Vn, Vm)    WORD $(0x2e600000 | ((Vm) << 16) | ((Vn) << 5) | (Vd))
+#define UADDL2_4S(Vd, Vn, Vm)  WORD $(0x6e600000 | ((Vm) << 16) | ((Vn) << 5) | (Vd))
+#define SQRSHRUN5_4H(Vd, Vn)   WORD $(0x2f1b8c00 | ((Vn) << 5) | (Vd))
+#define SQRSHRUN5_2_8H(Vd, Vn) WORD $(0x6f1b8c00 | ((Vn) << 5) | (Vd))
+#define UMIN8H(Vd, Vn, Vm)     WORD $(0x6e606c00 | ((Vm) << 16) | ((Vn) << 5) | (Vd))
+#define URHADD8H(Vd, Vn, Vm)   WORD $(0x6e601400 | ((Vm) << 16) | ((Vn) << 5) | (Vd))
+
+#define SUM16 \
+	VSHL $2, V20.S4, V24.S4     \
+	VSUB V21.S4, V24.S4, V24.S4 \
+	VSHL $2, V24.S4, V25.S4     \
+	VADD V25.S4, V24.S4, V24.S4 \
+	VADD V22.S4, V24.S4, V24.S4
+
+#define SUM16LO \
+	UADDL4S(20, 2, 3) \
+	UADDL4S(21, 1, 4) \
+	UADDL4S(22, 0, 5) \
+	SUM16
+
+#define SUM16HI \
+	UADDL2_4S(20, 2, 3) \
+	UADDL2_4S(21, 1, 4) \
+	UADDL2_4S(22, 0, 5) \
+	SUM16
+
+#define TAP16(Vd) \
+	SUM16LO               \
+	SQRSHRUN5_4H(Vd, 24)  \
+	SUM16HI               \
+	SQRSHRUN5_2_8H(Vd, 24) \
+	UMIN8H(Vd, Vd, 17)
+
+#define TAP16S(Vd) \
+	SUM16LO              \
+	SQRSHRUN5_4H(Vd, 24) \
+	UMIN8H(Vd, Vd, 17)
+
+#define TAPS16 \
+	SUB  $4, R2, R7  \
+	SUB  $2, R2, R8  \
+	MOVD R2, R9      \
+	ADD  $2, R2, R10 \
+	ADD  $4, R2, R11 \
+	ADD  $6, R2, R12 \
+	ADD  R6, R2, R13
+
+#define LOAD16 \
+	VLD1 (R7), [V0.H8]  \
+	VLD1 (R8), [V1.H8]  \
+	VLD1 (R9), [V2.H8]  \
+	VLD1 (R10), [V3.H8] \
+	VLD1 (R11), [V4.H8] \
+	VLD1 (R12), [V5.H8]
+
+#define LOAD16S \
+	FMOVD (R7), F0  \
+	FMOVD (R8), F1  \
+	FMOVD (R9), F2  \
+	FMOVD (R10), F3 \
+	FMOVD (R11), F4 \
+	FMOVD (R12), F5
+
+#define STRIDES16 \
+	LSL  $1, R3, R21  \
+	ADD  R21, R21, R22 \
+	ADD  R21, R22, R23
+
+// func mcTapH16NEON(dst *uint16, dstStride int, src *uint16, srcStride, w, h, avg, maxVal int)
+TEXT ·mcTapH16NEON(SB), NOSPLIT, $0-64
+	MOVD dst+0(FP), R0
+	MOVD dstStride+8(FP), R1
+	MOVD src+16(FP), R2
+	MOVD srcStride+24(FP), R3
+	MOVD w+32(FP), R4
+	MOVD h+40(FP), R5
+	MOVD avg+48(FP), R6
+	MOVD maxVal+56(FP), R19
+
+	LSL $1, R1
+	LSL $1, R3
+	LSL $1, R6
+
+	VDUP R19, V17.H8
+
+	CMP $4, R4
+	BEQ hw4rows
+
+hw8rows:
+	TAPS16
+
+	MOVD R0, R20
+	LSR  $3, R4, R14
+
+hw8chunk:
+	LOAD16
+	TAP16(6)
+
+	CMP  $0, R6
+	BLT  hw8store
+	VLD1 (R13), [V8.H8]
+	URHADD8H(6, 6, 8)
+
+hw8store:
+	VST1 [V6.H8], (R20)
+
+	ADD $16, R7
+	ADD $16, R8
+	ADD $16, R9
+	ADD $16, R10
+	ADD $16, R11
+	ADD $16, R12
+	ADD $16, R13
+	ADD $16, R20
+
+	SUB  $1, R14
+	CBNZ R14, hw8chunk
+
+	ADD  R3, R2
+	ADD  R1, R0
+	SUB  $1, R5
+	CBNZ R5, hw8rows
+
+	RET
+
+hw4rows:
+	TAPS16
+	LOAD16S
+	TAP16S(6)
+
+	CMP   $0, R6
+	BLT   hw4store
+	FMOVD (R13), F8
+	URHADD8H(6, 6, 8)
+
+hw4store:
+	FMOVD F6, (R0)
+
+	ADD  R3, R2
+	ADD  R1, R0
+	SUB  $1, R5
+	CBNZ R5, hw4rows
+
+	RET
+
+// func mcTapV16NEON(dst *uint16, dstStride int, src *uint16, srcStride, w, h, avg, maxVal int)
+TEXT ·mcTapV16NEON(SB), NOSPLIT, $0-64
+	MOVD dst+0(FP), R0
+	MOVD dstStride+8(FP), R1
+	MOVD src+16(FP), R2
+	MOVD srcStride+24(FP), R3
+	MOVD w+32(FP), R4
+	MOVD h+40(FP), R5
+	MOVD avg+48(FP), R6
+	MOVD maxVal+56(FP), R19
+
+	LSL $1, R1
+	STRIDES16
+	MOVD R21, R3
+
+	MUL R21, R6, R24
+
+	VDUP R19, V17.H8
+
+	CMP $4, R4
+	BEQ vw4rows
+
+vw8rows:
+	ROWS
+
+	MOVD R0, R20
+	LSR  $3, R4, R14
+
+vw8chunk:
+	LOAD16
+	TAP16(6)
+
+	CMP  $0, R6
+	BLT  vw8store
+	VLD1 (R13), [V8.H8]
+	URHADD8H(6, 6, 8)
+
+vw8store:
+	VST1 [V6.H8], (R20)
+
+	ADD $16, R7
+	ADD $16, R8
+	ADD $16, R9
+	ADD $16, R10
+	ADD $16, R11
+	ADD $16, R12
+	ADD $16, R13
+	ADD $16, R20
+
+	SUB  $1, R14
+	CBNZ R14, vw8chunk
+
+	ADD  R3, R2
+	ADD  R1, R0
+	SUB  $1, R5
+	CBNZ R5, vw8rows
+
+	RET
+
+vw4rows:
+	ROWS
+	LOAD16S
+	TAP16S(6)
+
+	CMP   $0, R6
+	BLT   vw4store
+	FMOVD (R13), F8
+	URHADD8H(6, 6, 8)
+
+vw4store:
+	FMOVD F6, (R0)
+
+	ADD  R3, R2
+	ADD  R1, R0
+	SUB  $1, R5
+	CBNZ R5, vw4rows
+
+	RET
+
+// func mcDiag16NEON(dst *uint16, dstStride int, src *uint16, srcStride, w, h, dx, dy, maxVal int)
+TEXT ·mcDiag16NEON(SB), NOSPLIT, $0-72
+	MOVD dst+0(FP), R0
+	MOVD dstStride+8(FP), R1
+	MOVD src+16(FP), R15
+	MOVD srcStride+24(FP), R3
+	MOVD w+32(FP), R4
+	MOVD h+40(FP), R5
+	MOVD dx+48(FP), R25
+	MOVD dy+56(FP), R6
+	MOVD maxVal+64(FP), R19
+
+	LSL $1, R1
+	STRIDES16
+	MOVD R21, R3
+
+	MUL  R21, R6, R6
+	LSL  $1, R25
+	ADD  R15, R25, R25
+	ADD  R6, R15, R15
+	MOVD $0, R6
+	MOVD $0, R24
+
+	VDUP R19, V17.H8
+
+	CMP $4, R4
+	BEQ dw4rows
+
+dw8rows:
+	MOVD $0, R14
+
+dw8chunk:
+	ADD R14, R15, R2
+	TAPS16
+	LOAD16
+	TAP16(6)
+
+	ADD R14, R25, R2
+	ROWS
+	LOAD16
+	TAP16(9)
+
+	URHADD8H(6, 6, 9)
+	ADD  R14, R0, R20
+	VST1 [V6.H8], (R20)
+
+	ADD $16, R14
+	CMP R4<<1, R14
+	BNE dw8chunk
+
+	ADD  R3, R25
+	ADD  R3, R15
+	ADD  R1, R0
+	SUB  $1, R5
+	CBNZ R5, dw8rows
+
+	RET
+
+dw4rows:
+	MOVD R15, R2
+	TAPS16
+	LOAD16S
+	TAP16S(6)
+
+	MOVD R25, R2
+	ROWS
+	LOAD16S
+	TAP16S(9)
+
+	URHADD8H(6, 6, 9)
+	FMOVD F6, (R0)
+
+	ADD  R3, R25
+	ADD  R3, R15
+	ADD  R1, R0
+	SUB  $1, R5
+	CBNZ R5, dw4rows
+
+	RET
+
+#define ROWS32 \
+	MOVD R7, R8              \
+	VLD1 (R8), [V18.S4]      \
+	ADD  $64, R8             \
+	VLD1 (R8), [V19.S4]      \
+	ADD  $64, R8             \
+	VLD1 (R8), [V20.S4]      \
+	ADD  $64, R8             \
+	VLD1 (R8), [V21.S4]      \
+	ADD  $64, R8             \
+	VLD1 (R8), [V22.S4]      \
+	ADD  $64, R8             \
+	VLD1 (R8), [V23.S4]
+
+// func mcTapHV16NEON(dst *uint16, dstStride int, src *uint16, srcStride int, inter *int32, avg *uint16, w, h, maxVal int)
+TEXT ·mcTapHV16NEON(SB), NOSPLIT, $0-72
+	MOVD dst+0(FP), R0
+	MOVD dstStride+8(FP), R1
+	MOVD src+16(FP), R2
+	MOVD srcStride+24(FP), R3
+	MOVD inter+32(FP), R15
+	MOVD avg+40(FP), R22
+	MOVD w+48(FP), R4
+	MOVD h+56(FP), R5
+	MOVD maxVal+64(FP), R19
+
+	LSL $1, R1
+	LSL $1, R3
+	MOVD $0, R6
+
+	VDUP R19, V17.H8
+
+	SUB R3, R2
+	SUB R3, R2
+	ADD $5, R5, R25
+	MOVD R15, R23
+
+	CMP $4, R4
+	BEQ hv4p1
+
+hv8p1:
+	MOVD $0, R14
+
+hv8p1chunk:
+	ADD R14, R2
+	TAPS16
+	SUB R14, R2
+	LOAD16
+
+	SUM16LO
+	ADD  R14<<1, R23, R20
+	VST1 [V24.S4], (R20)
+	SUM16HI
+	ADD  $16, R20
+	VST1 [V24.S4], (R20)
+
+	ADD $16, R14
+	CMP R4<<1, R14
+	BNE hv8p1chunk
+
+	ADD  R3, R2
+	ADD  $64, R23
+	SUB  $1, R25
+	CBNZ R25, hv8p1
+
+	B hvp2
+
+hv4p1:
+	TAPS16
+	LOAD16S
+	SUM16LO
+	VST1 [V24.S4], (R23)
+
+	ADD  R3, R2
+	ADD  $64, R23
+	SUB  $1, R25
+	CBNZ R25, hv4p1
+
+	CMP $4, R4
+	BEQ hv4p2
+
+hvp2:
+	LSL $1, R4, R24
+
+hv8p2:
+	MOVD $0, R14
+
+hv8p2chunk:
+	ADD R14<<1, R15, R7
+	ROWS32
+	TAP6S
+	SQRSHRUN10_4H(6, 24)
+	ADD $16, R7
+	ROWS32
+	TAP6S
+	SQRSHRUN10_2_8H(6, 24)
+	UMIN8H(6, 6, 17)
+
+	CBZ  R22, hv8store
+	ADD  R14, R22, R20
+	VLD1 (R20), [V8.H8]
+	URHADD8H(6, 6, 8)
+
+hv8store:
+	ADD  R14, R0, R20
+	VST1 [V6.H8], (R20)
+
+	ADD $16, R14
+	CMP R14, R24
+	BNE hv8p2chunk
+
+	CBZ R22, hv8next
+	ADD R24, R22
+
+hv8next:
+	ADD  $64, R15
+	ADD  R1, R0
+	SUB  $1, R5
+	CBNZ R5, hv8p2
+
+	RET
+
+hv4p2:
+	MOVD R15, R7
+	ROWS32
+	TAP6S
+	SQRSHRUN10_4H(6, 24)
+	UMIN8H(6, 6, 17)
+
+	CBZ   R22, hv4store
+	FMOVD (R22), F8
+	URHADD8H(6, 6, 8)
+	ADD   $8, R22
+
+hv4store:
+	FMOVD F6, (R0)
+
+	ADD  $64, R15
+	ADD  R1, R0
+	SUB  $1, R5
+	CBNZ R5, hv4p2
+
+	RET

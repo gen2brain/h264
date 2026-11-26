@@ -699,3 +699,107 @@ func TestCombineAvg16Asm(t *testing.T) {
 		}
 	}
 }
+
+func tapSource16(dst []uint16, kind int, maxVal uint16, rng *rand.Rand) {
+	for i := range dst {
+		switch kind {
+		case 0:
+			dst[i] = uint16(rng.UintN(uint(maxVal) + 1))
+		case 1:
+			dst[i] = maxVal * uint16(i%2)
+		case 2:
+			dst[i] = maxVal * uint16((i/3)%2)
+		case 3:
+			if i%5 == 0 {
+				dst[i] = maxVal
+			} else {
+				dst[i] = 0
+			}
+		default:
+			dst[i] = maxVal - maxVal*uint16(i%2)
+		}
+	}
+}
+
+func TestMcTap16Asm(t *testing.T) {
+	if mcTapH16Asm == nil {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(17, 18))
+
+	const (
+		stride    = 40
+		srcStride = 37
+		srcOff    = 3*srcStride + 5
+	)
+
+	src := make([]uint16, srcStride*48)
+
+	var sc mcScratch
+
+	for depth := 9; depth <= 14; depth++ {
+		maxVal := int32(1)<<depth - 1
+
+		for kind := range 5 {
+			tapSource16(src, kind, uint16(maxVal), rng)
+
+			for _, s := range tapSizes {
+				w, h := s[0], s[1]
+
+				for fx := range 4 {
+					for fy := range 4 {
+						if fx == 0 && fy == 0 {
+							continue
+						}
+
+						for _, off := range []int{0, 1, stride + 3} {
+							want := make([]uint16, stride*48)
+							got := make([]uint16, stride*48)
+
+							for i := range want {
+								want[i] = 0xa5a5
+								got[i] = 0xa5a5
+							}
+
+							switch {
+							case fy == 0:
+								mcTapHWide(want, off, stride, src, srcOff, srcStride, w, h, avgPos(fx), maxVal)
+								mcTapH16Asm(&got[off], stride, &src[srcOff], srcStride, w, h, avgPos(fx), int(maxVal))
+							case fx == 0:
+								mcTapVWide(want, off, stride, src, srcOff, srcStride, w, h, avgPos(fy), maxVal)
+								mcTapV16Asm(&got[off], stride, &src[srcOff], srcStride, w, h, avgPos(fy), int(maxVal))
+							case fx == 2 || fy == 2:
+								mcTapHVWide(want, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
+
+								var part *uint16
+
+								switch {
+								case fx == 2 && fy == 2:
+								case fx == 2:
+									part = &sc.part16[0]
+									mcTapH16Asm(part, w, &src[srcOff+(fy>>1)*srcStride], srcStride, w, h, -1, int(maxVal))
+								default:
+									part = &sc.part16[0]
+									mcTapV16Asm(part, w, &src[srcOff+(fx>>1)], srcStride, w, h, -1, int(maxVal))
+								}
+
+								mcTapHV16Asm(&got[off], stride, &src[srcOff], srcStride, &sc.inter32[0], part, w, h, int(maxVal))
+							default:
+								mcDiagWide(want, off, stride, src, srcOff, srcStride, w, h, fx, fy, maxVal)
+								mcDiag16Asm(&got[off], stride, &src[srcOff], srcStride, w, h, fx>>1, fy>>1, int(maxVal))
+							}
+
+							for i := range want {
+								if want[i] != got[i] {
+									t.Fatalf("%d-bit kind %d %dx%d fx %d fy %d off %d: sample %d is %d, want %d",
+										depth, kind, w, h, fx, fy, off, i, got[i], want[i])
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
