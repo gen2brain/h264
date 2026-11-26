@@ -49,16 +49,12 @@ func open(t testing.TB, path string) *File {
 	return f
 }
 
-func packetLines(f *File, trimmed bool) []string {
+func packetLines(f *File) []string {
 	var lines []string
 
 	for i, t := range f.Tracks {
 		for k := range t.Len() {
 			s := t.Info(k)
-
-			if trimmed && t.Handler == "soun" && s.PTS+int64(s.Duration) <= 0 {
-				continue
-			}
 
 			key := "_"
 			if s.Key {
@@ -85,7 +81,7 @@ func ffprobePackets(t *testing.T, path string) []string {
 
 	for line := range strings.Lines(string(out)) {
 		f := strings.Split(strings.TrimSpace(line), ",")
-		if len(f) != 7 {
+		if len(f) < 7 {
 			continue
 		}
 
@@ -239,7 +235,7 @@ func hasGolden(path, ext string) bool {
 func TestPackets(t *testing.T) {
 	for _, path := range testFiles(t) {
 		t.Run(filepath.Base(path), func(t *testing.T) {
-			compareLines(t, "packets", packetLines(open(t, path), true), golden(t, path, ".packets"))
+			compareLines(t, "packets", packetLines(open(t, path)), golden(t, path, ".packets"))
 		})
 	}
 }
@@ -268,7 +264,7 @@ func TestAgainstFFmpeg(t *testing.T) {
 			f := open(t, path)
 
 			packets := ffprobePackets(t, path)
-			compareLines(t, "packets", withoutDuration(packetLines(f, true)), withoutDuration(packets))
+			compareLines(t, "packets", withoutDuration(packetLines(f)), withoutDuration(packets))
 
 			var frames []string
 			if path != filepath.Join("testdata", "paff.mp4") {
