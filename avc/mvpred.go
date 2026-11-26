@@ -25,6 +25,19 @@ func noRef() mvInfo {
 
 // mvNeighbor is 8.4.1.3.2 for one neighbouring location.
 func (d *Decoder) mvNeighbor(m *mvInfo, n *neighbors, addr int32, xN, yN, curBlk int) bool {
+	if uint(xN) < 16 && uint(yN) < 16 {
+		blk := blk4x4Idx[yN/4][xN/4]
+		if int(blk) >= curBlk {
+			*m = noRef()
+
+			return false
+		}
+
+		*m = *d.mvAt(addr, blk)
+
+		return true
+	}
+
 	a, blk := d.lumaBlockNeighbor(n, xN, yN)
 	if a == mbUnavailable {
 		*m = noRef()
