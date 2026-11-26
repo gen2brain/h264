@@ -34,6 +34,9 @@ func deblockChromaColNEON(pix *uint8, stride int, tc uint64, alpha, beta int32)
 func mcCopy8NEON(dst *uint8, dstStride int, src *uint8, srcStride, w, h int)
 
 //go:noescape
+func mcCopy16NEON(dst *uint16, dstStride int, src *uint16, srcStride, w, h int)
+
+//go:noescape
 func mcTapH8NEON(dst *uint8, dstStride int, src *uint8, srcStride, w, h, avg int)
 
 //go:noescape
@@ -87,6 +90,7 @@ func dspInit() {
 	significanceAsm = significanceARM64
 
 	mcCopy8Asm = mcCopy8NEON
+	mcCopy16Asm = mcCopy16NEON
 
 	mcTapHAsm = mcTapH8NEON
 	mcTapVAsm = mcTapV8NEON

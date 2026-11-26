@@ -74,3 +74,68 @@ w16one:
 	MOVOU X0, (DI)
 
 	RET
+
+// func mcCopy16SSE(dst *uint16, dstStride int, src *uint16, srcStride, w, h int)
+TEXT ·mcCopy16SSE(SB), NOSPLIT, $0-48
+	MOVQ dst+0(FP), DI
+	MOVQ dstStride+8(FP), R10
+	MOVQ src+16(FP), SI
+	MOVQ srcStride+24(FP), R11
+	MOVQ w+32(FP), R8
+	MOVQ h+40(FP), R9
+
+	SHLQ $1, R10
+	SHLQ $1, R11
+
+	CMPQ R8, $16
+	JEQ  c16
+	CMPQ R8, $8
+	JEQ  c8
+	CMPQ R8, $4
+	JEQ  c4
+
+c2:
+	MOVL (SI), AX
+	MOVL AX, (DI)
+
+	ADDQ R11, SI
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  c2
+
+	RET
+
+c4:
+	MOVQ (SI), AX
+	MOVQ AX, (DI)
+
+	ADDQ R11, SI
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  c4
+
+	RET
+
+c8:
+	MOVOU (SI), X0
+	MOVOU X0, (DI)
+
+	ADDQ R11, SI
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  c8
+
+	RET
+
+c16:
+	MOVOU (SI), X0
+	MOVOU 16(SI), X1
+	MOVOU X0, (DI)
+	MOVOU X1, 16(DI)
+
+	ADDQ R11, SI
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  c16
+
+	RET

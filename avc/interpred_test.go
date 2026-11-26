@@ -611,3 +611,45 @@ func TestCombineWeightAsm(t *testing.T) {
 		}
 	}
 }
+
+func TestMcCopy16Asm(t *testing.T) {
+	k := mcCopy16Asm
+	if k == nil {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(5, 6))
+
+	const (
+		stride    = 40
+		srcStride = 37
+	)
+
+	src := make([]uint16, srcStride*48)
+	for i := range src {
+		src[i] = uint16(rng.UintN(1 << 16))
+	}
+
+	for _, s := range mcSizes {
+		w, h := s[0], s[1]
+
+		for _, off := range []int{0, 1, 7, stride + 3} {
+			want := make([]uint16, stride*48)
+			got := make([]uint16, stride*48)
+
+			for i := range want {
+				want[i] = 0xa5a5
+				got[i] = 0xa5a5
+			}
+
+			mcCopy(want, off, stride, src, 5, srcStride, w, h)
+			k(&got[off], stride, &src[5], srcStride, w, h)
+
+			for i := range want {
+				if want[i] != got[i] {
+					t.Fatalf("%dx%d at %d: sample %d is %d, want %d", w, h, off, i, got[i], want[i])
+				}
+			}
+		}
+	}
+}

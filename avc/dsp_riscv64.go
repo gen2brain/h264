@@ -34,6 +34,9 @@ func deblockChromaColRVV(pix *uint8, stride int, tc uint64, alpha, beta int32)
 func mcCopy8RVV(dst *uint8, dstStride int, src *uint8, srcStride, w, h int)
 
 //go:noescape
+func mcCopy16RVV(dst *uint16, dstStride int, src *uint16, srcStride, w, h int)
+
+//go:noescape
 func mcTapH8RVV(dst *uint8, dstStride int, src *uint8, srcStride, w, h, avg int)
 
 //go:noescape
@@ -87,6 +90,7 @@ func dspInit() {
 	significanceAsm = significanceRISCV64
 
 	mcCopy8Asm = mcCopy8RVV
+	mcCopy16Asm = mcCopy16RVV
 
 	mcTapHAsm = mcTapH8RVV
 	mcTapVAsm = mcTapV8RVV

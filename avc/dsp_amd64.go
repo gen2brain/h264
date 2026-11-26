@@ -28,6 +28,9 @@ func deblockChromaColAVX2(pix *uint8, stride int, tc uint64, alpha, beta int32)
 func mcCopy8SSE(dst *uint8, dstStride int, src *uint8, srcStride, w, h int)
 
 //go:noescape
+func mcCopy16SSE(dst *uint16, dstStride int, src *uint16, srcStride, w, h int)
+
+//go:noescape
 func mcTapH8AVX2(dst *uint8, dstStride int, src *uint8, srcStride, w, h, avg int)
 
 //go:noescape
@@ -94,6 +97,7 @@ func combineWeight(dst *uint8, dstStride int, a, b *uint8, w, h int, wt *biWeigh
 func dspInit() {
 	significanceAsm = significanceAMD64
 	mcCopy8Asm = mcCopy8SSE
+	mcCopy16Asm = mcCopy16SSE
 
 	if !hasAVX2 {
 		return

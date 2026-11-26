@@ -3,6 +3,8 @@ package avc
 // mcCopy8Asm is the integer-position case of 8.4.2.2.1 for eight-bit samples.
 var mcCopy8Asm func(dst *uint8, dstStride int, src *uint8, srcStride, w, h int)
 
+var mcCopy16Asm func(dst *uint16, dstStride int, src *uint16, srcStride, w, h int)
+
 // mcTapHAsm and mcTapVAsm are the six-tap half-sample filter of 8.4.2.2.1,
 // averaged with the integer sample at avg when that is not negative.
 var (

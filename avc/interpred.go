@@ -148,6 +148,12 @@ func predLumaWide(sc *mcScratch, dst []uint16, off, stride int, ref []uint16, re
 
 	switch {
 	case fx == 0 && fy == 0:
+		if mcCopy16Asm != nil {
+			mcCopy16Asm(&dst[off], stride, &src[srcOff], srcStride, w, h)
+
+			return
+		}
+
 		mcCopy(dst, off, stride, src, srcOff, srcStride, w, h)
 	case fy == 0:
 		mcTapHWide(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fx), maxVal)
@@ -485,6 +491,12 @@ func predChromaWide(sc *mcScratch, dst []uint16, off, stride int, p *mcPart16) {
 	}
 	switch {
 	case fx == 0 && fy == 0:
+		if mcCopy16Asm != nil {
+			mcCopy16Asm(&dst[off], stride, &src[srcOff], srcStride, w, h)
+
+			return
+		}
+
 		mcCopy(dst, off, stride, src, srcOff, srcStride, w, h)
 	case fy == 0:
 		mcLinearWide(dst, off, stride, src, srcOff, srcStride, 1, w, h, fx)
