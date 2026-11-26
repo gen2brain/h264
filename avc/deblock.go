@@ -415,7 +415,11 @@ func (d *Decoder) deblockPicture(slices []sliceParams) {
 func (d *Decoder) deblockRange(slices []sliceParams, first, end int32) {
 	if d.cur.Y16 != nil {
 		for addr := first; addr < end; addr++ {
-			sp := &slices[d.mbs[addr].sliceID]
+			if d.mbs[addr].sliceID == noSlice {
+				continue
+			}
+
+			sp := &slices[d.mbs[addr].sliceID-1]
 			if sp.disableIDC != 1 {
 				d.deblockMB16(addr, sp)
 			}
@@ -425,7 +429,11 @@ func (d *Decoder) deblockRange(slices []sliceParams, first, end int32) {
 	}
 
 	for addr := first; addr < end; addr++ {
-		sp := &slices[d.mbs[addr].sliceID]
+		if d.mbs[addr].sliceID == noSlice {
+			continue
+		}
+
+		sp := &slices[d.mbs[addr].sliceID-1]
 		if sp.disableIDC == 1 {
 			continue
 		}

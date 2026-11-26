@@ -490,6 +490,8 @@ func (d *Decoder) decodeSkip(addr int32, h *SliceHeader, qpY int32, known *neigh
 
 // inferField is the mb_field_decoding_flag inference of 7.4.4.
 func (d *Decoder) inferField(addr int32) bool {
+	d.mbs[addr].sliceID = d.sliceID
+
 	pair := addr / 2
 	w := d.mbWidth
 

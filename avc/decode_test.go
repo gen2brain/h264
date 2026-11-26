@@ -998,3 +998,70 @@ func TestDCAdd(t *testing.T) {
 		}
 	}
 }
+
+func TestArbitrarySliceOrder(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "slices4_cavlc.264"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nals := SplitAnnexB(data)
+
+	var (
+		reversed []NALUnit
+		picture  []NALUnit
+	)
+
+	flush := func() {
+		for i := len(picture) - 1; i >= 0; i-- {
+			reversed = append(reversed, picture[i])
+		}
+
+		picture = nil
+	}
+
+	slices := 0
+
+	for _, n := range nals {
+		if !n.Type.IsVCL() {
+			flush()
+
+			reversed = append(reversed, n)
+
+			continue
+		}
+
+		var c getBits
+
+		c.init(n.RBSP)
+
+		if c.ue() == 0 {
+			flush()
+		}
+
+		picture = append(picture, n)
+		slices++
+	}
+
+	flush()
+
+	if slices < 8 {
+		t.Fatalf("%d slices, the seed is meant to carry several a picture", slices)
+	}
+
+	for _, threads := range []int{1, 4} {
+		want, _, err := decodeNALsWith(nals, "", threads)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got, _, err := decodeNALsWith(reversed, "", threads)
+		if err != nil {
+			t.Fatalf("%d threads: %v", threads, err)
+		}
+
+		if !bytes.Equal(got, want) {
+			t.Fatalf("%d threads: slices out of order change the output at byte %d", threads, firstDiff(got, want))
+		}
+	}
+}
