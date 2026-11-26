@@ -243,6 +243,7 @@ type stream struct {
 	buf dpb
 
 	reorder []*Picture
+	ready   []*Picture
 
 	pool picPool
 
@@ -372,7 +373,6 @@ type frameDecoder struct {
 	rowStep    int32
 	nextRow    int32
 
-	badRef  bool
 	waiting bool
 
 	inner    [2]edgeParams
@@ -446,11 +446,15 @@ func (d *Decoder) DecodeNAL(nal NALUnit) ([]*Picture, error) {
 
 		return nil, nil
 	case NALSlice, NALSliceIDR:
-		if err := d.decodeSlice(nal); err != nil {
-			return d.out, err
+		err := d.decodeSlice(nal)
+
+		if failed := d.takeFailed(); err == nil {
+			err = failed
 		}
 
-		return d.out, nil
+		d.deliver(false)
+
+		return d.out, err
 	case NALSliceDataA, NALSliceDataB, NALSliceDataC:
 		return nil, errUnsupportedf("data partitioning")
 	default:
@@ -468,6 +472,7 @@ func (d *Decoder) Flush() []*Picture {
 
 	d.dropPending()
 	d.drain()
+	d.deliver(true)
 
 	d.wg.Wait()
 
@@ -604,10 +609,6 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 
 	if start {
 		if err := d.finishPicture(); err != nil {
-			return err
-		}
-
-		if err := d.takeFailed(); err != nil {
 			return err
 		}
 
@@ -750,6 +751,8 @@ func (d *Decoder) queueSlice(nal NALUnit, h *SliceHeader, sps *SPS, pps *PPS) {
 
 // runSlices decodes the slices queued since it last ran, which 7.3.4 orders.
 func (d *Decoder) runSlices() error {
+	var first error
+
 	for d.ranJobs < len(d.jobs) {
 		j := &d.jobs[d.ranJobs]
 		d.ranJobs++
@@ -771,11 +774,13 @@ func (d *Decoder) runSlices() error {
 		if err != nil {
 			d.zeroStarted()
 
-			return err
+			if first == nil {
+				first = err
+			}
 		}
 	}
 
-	return nil
+	return first
 }
 
 // applySlice restores what queueSlice held and derives the rest again.
@@ -1111,7 +1116,6 @@ func (d *Decoder) startPicture(s *SPS, h *SliceHeader, idr bool, refIDC uint8) {
 
 	d.planesSeen = 0
 	d.jobs, d.ranJobs, d.filtered = d.jobs[:0], 0, 0
-	d.badRef = false
 
 	d.rowStep = d.mbWidth
 	if d.mbaff {
@@ -1344,13 +1348,7 @@ func (d *Decoder) maxReorder() int {
 }
 
 func (d *Decoder) holdBack() int {
-	n := d.maxReorder()
-
-	if d.deferSlices {
-		n += d.workers() - 1
-	}
-
-	return n
+	return d.maxReorder()
 }
 
 func (d *Decoder) bump() {
@@ -1368,9 +1366,25 @@ func (d *Decoder) bump() {
 	pic := d.reorder[k]
 	d.reorder = append(d.reorder[:k], d.reorder[k+1:]...)
 
-	d.awaitPicture(pic)
+	d.ready = append(d.ready, pic)
+}
 
-	d.out = append(d.out, pic)
+func (d *Decoder) deliver(wait bool) {
+	n := 0
+
+	for _, p := range d.ready {
+		if !wait && !p.complete() {
+			break
+		}
+
+		d.awaitPicture(p)
+		d.out = append(d.out, p)
+		n++
+	}
+
+	k := copy(d.ready, d.ready[n:])
+	clear(d.ready[k:])
+	d.ready = d.ready[:k]
 }
 
 func (d *Decoder) drain() {

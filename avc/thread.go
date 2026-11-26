@@ -16,8 +16,6 @@ type progress struct {
 
 	mu   sync.Mutex
 	cond *sync.Cond
-
-	bad bool
 }
 
 const progressDone = 1 << 30
@@ -60,38 +58,26 @@ func raise(c *atomic.Int64, rows int) {
 	}
 }
 
-// fail releases everything waiting on a picture that will never arrive.
-func (p *progress) fail() {
-	p.mu.Lock()
-	p.bad = true
-	p.mu.Unlock()
-
-	p.cond.Broadcast()
+// await blocks until one parity has reached rows.
+func (p *progress) await(slot, rows int) {
+	p.awaitOn(&p.rows[slot], rows)
 }
 
-// await blocks until one parity has reached rows, reporting false when the
-// picture failed and the rows will never come.
-func (p *progress) await(slot, rows int) bool {
-	return p.awaitOn(&p.rows[slot], rows)
+func (p *progress) awaitDecoded(slot, rows int) {
+	p.awaitOn(&p.decoded[slot], rows)
 }
 
-func (p *progress) awaitDecoded(slot, rows int) bool {
-	return p.awaitOn(&p.decoded[slot], rows)
-}
-
-func (p *progress) awaitOn(c *atomic.Int64, rows int) bool {
+func (p *progress) awaitOn(c *atomic.Int64, rows int) {
 	if c.Load() >= int64(rows) {
-		return true
+		return
 	}
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	for c.Load() < int64(rows) && !p.bad {
+	for c.Load() < int64(rows) {
 		p.cond.Wait()
 	}
-
-	return !p.bad
 }
 
 // waitRef blocks until a reference has filtered every row 8.4.2.2 is about to
@@ -118,17 +104,13 @@ func (d *Decoder) awaitRef(r *refPic, y, h int, mvy int16) {
 	rows = d.clampRows(rows)
 
 	if r.parity != parFrame {
-		if !r.pic.prog.await(r.parity, rows) {
-			d.badRef = true
-		}
+		r.pic.prog.await(r.parity, rows)
 
 		return
 	}
 
 	for slot := range 2 {
-		if !r.pic.prog.await(slot, rows) {
-			d.badRef = true
-		}
+		r.pic.prog.await(slot, rows)
 	}
 }
 
@@ -210,17 +192,13 @@ func (d *Decoder) waitCol(addr int32) {
 	}
 
 	if parity != parFrame {
-		if !p.awaitDecoded(parity, rows) {
-			d.badRef = true
-		}
+		p.awaitDecoded(parity, rows)
 
 		return
 	}
 
 	for slot := range 2 {
-		if !p.awaitDecoded(slot, rows) {
-			d.badRef = true
-		}
+		p.awaitDecoded(slot, rows)
 	}
 }
 
@@ -238,15 +216,11 @@ func (d *Decoder) decodeFrame() error {
 
 	d.fillMissing()
 
-	if err == nil && !d.noDeblock {
+	if !d.noDeblock {
 		d.filterRest()
 	}
 
-	if err == nil && d.badRef {
-		err = errInvalidf("a reference picture failed to decode")
-	}
-
-	if p := d.curFrame.prog; p != nil && err == nil {
+	if p := d.curFrame.prog; p != nil {
 		parity := parFrame
 		if d.fieldPic {
 			parity = d.bottom
@@ -278,7 +252,6 @@ func (d *Decoder) dispatch() error {
 		defer func() { <-d.sem }()
 
 		if err := w.decodeFrame(); err != nil {
-			w.curFrame.prog.fail()
 			w.stream.setFailed(err)
 		}
 
@@ -362,6 +335,14 @@ func (d *Decoder) releaseRefs() {
 			r.frame.release()
 		}
 	}
+}
+
+func (p *Picture) complete() bool {
+	if p.prog == nil {
+		return true
+	}
+
+	return p.prog.rows[0].Load() >= progressDone && p.prog.rows[1].Load() >= progressDone
 }
 
 func (d *Decoder) awaitPicture(p *Picture) {

@@ -679,42 +679,79 @@ func TestSeedThreads(t *testing.T) {
 	}
 }
 
+func damagedStreams(t *testing.T, path string) [][]NALUnit {
+	t.Helper()
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nals := SplitAnnexB(data)
+
+	var slices []int
+
+	for i, n := range nals {
+		if n.Type == NALSlice || n.Type == NALSliceIDR {
+			slices = append(slices, i)
+		}
+	}
+
+	cases := [][]NALUnit{nals}
+
+	for _, k := range []int{1, len(slices) / 2, len(slices) - 2} {
+		if k <= 0 || k >= len(slices) {
+			continue
+		}
+
+		cut := append(append([]NALUnit(nil), nals[:slices[k]]...), nals[slices[k]+1:]...)
+		cases = append(cases, cut)
+	}
+
+	if k := len(slices) / 2; k > 0 {
+		cut := append([]NALUnit(nil), nals...)
+		cut[slices[k]].RBSP = cut[slices[k]].RBSP[:len(cut[slices[k]].RBSP)*2/3]
+		cases = append(cases, cut)
+
+		for _, at := range []int{3, 2} {
+			for _, k := range []int{1, len(slices) / 2, len(slices) - 1} {
+				bad := append([]NALUnit(nil), nals...)
+				rbsp := append([]byte(nil), bad[slices[k]].RBSP...)
+
+				for i := len(rbsp) / at; i < len(rbsp)/at+16 && i < len(rbsp); i++ {
+					rbsp[i] = 0xff
+				}
+
+				bad[slices[k]].RBSP = rbsp
+				cases = append(cases, bad)
+			}
+		}
+	}
+
+	return cases
+}
+
 func TestSeedLostSlices(t *testing.T) {
 	for _, path := range seedStreams(t) {
 		t.Run(filepath.Base(path), func(t *testing.T) {
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			for c, stream := range damagedStreams(t, path) {
+				serial := decodePastErrors(stream, 1, false)
 
-			nals := SplitAnnexB(data)
+				for _, threads := range []int{2, 4} {
+					done := make(chan []byte)
 
-			var slices []int
+					go func() {
+						done <- decodePastErrors(stream, threads, false)
+					}()
 
-			for i, n := range nals {
-				if n.Type == NALSlice || n.Type == NALSliceIDR {
-					slices = append(slices, i)
-				}
-			}
-
-			for _, k := range []int{1, len(slices) / 2, len(slices) - 2} {
-				if k <= 0 || k >= len(slices) {
-					continue
-				}
-
-				cut := append(append([]NALUnit(nil), nals[:slices[k]]...), nals[slices[k]+1:]...)
-
-				done := make(chan struct{})
-
-				go func() {
-					decodePastErrors(cut, 4, false)
-					close(done)
-				}()
-
-				select {
-				case <-done:
-				case <-time.After(30 * time.Second):
-					t.Fatalf("slice %d dropped: threaded decode did not finish", k)
+					select {
+					case out := <-done:
+						if !bytes.Equal(out, serial) {
+							t.Fatalf("case %d, %d threads: output differs from serial at byte %d", c, threads, firstDiff(out, serial))
+						}
+					case <-time.After(30 * time.Second):
+						t.Fatalf("case %d, %d threads: decode did not finish", c, threads)
+					}
 				}
 			}
 		})
@@ -724,60 +761,8 @@ func TestSeedLostSlices(t *testing.T) {
 func TestSeedReuse(t *testing.T) {
 	for _, path := range seedStreams(t) {
 		t.Run(filepath.Base(path), func(t *testing.T) {
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			nals := SplitAnnexB(data)
-
-			var slices []int
-
-			for i, n := range nals {
-				if n.Type == NALSlice || n.Type == NALSliceIDR {
-					slices = append(slices, i)
-				}
-			}
-
-			cases := [][]NALUnit{nals}
-
-			for _, k := range []int{1, len(slices) / 2, len(slices) - 2} {
-				if k <= 0 || k >= len(slices) {
-					continue
-				}
-
-				cut := append(append([]NALUnit(nil), nals[:slices[k]]...), nals[slices[k]+1:]...)
-				cases = append(cases, cut)
-			}
-
-			threaded := len(cases)
-
-			if k := len(slices) / 2; k > 0 {
-				cut := append([]NALUnit(nil), nals...)
-				cut[slices[k]].RBSP = cut[slices[k]].RBSP[:len(cut[slices[k]].RBSP)*2/3]
-				cases = append(cases, cut)
-
-				for _, at := range []int{3, 2} {
-					for _, k := range []int{1, len(slices) / 2, len(slices) - 1} {
-						bad := append([]NALUnit(nil), nals...)
-						rbsp := append([]byte(nil), bad[slices[k]].RBSP...)
-
-						for i := len(rbsp) / at; i < len(rbsp)/at+16 && i < len(rbsp); i++ {
-							rbsp[i] = 0xff
-						}
-
-						bad[slices[k]].RBSP = rbsp
-						cases = append(cases, bad)
-					}
-				}
-			}
-
-			for c, stream := range cases {
+			for c, stream := range damagedStreams(t, path) {
 				for _, threads := range []int{1, 4} {
-					if threads > 1 && c >= threaded {
-						continue
-					}
-
 					fresh := decodePastErrors(stream, threads, false)
 					reused := decodePastErrors(stream, threads, true)
 
