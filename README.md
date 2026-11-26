@@ -33,7 +33,7 @@ Pictures come back in display order.
 
 ### Supported
 
-- Constrained Baseline, Main and High profiles up to High 4:4:4 Predictive, without lossless coding
+- Baseline, Main and High profiles
 - CAVLC and CABAC, I, P and B slices
 - 4:0:0, 4:2:0, 4:2:2 and 4:4:4, 8 to 14 bits
 - Interlaced video, PAFF and MBAFF
