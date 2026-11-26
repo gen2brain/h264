@@ -247,10 +247,10 @@ func (d *Decoder) directSpatial(addr int32, n *neighbors, x, y, w, h int) {
 				m.ref[l] = d.refIdent(m.refIdx[l], l)
 			}
 
-			for jj := j; jj < j+step; jj += 4 {
-				for ii := i; ii < i+step; ii += 4 {
-					d.mvs[int(addr)*16+int(blk4x4Idx[jj/4][ii/4])] = m
-				}
+			q := d.mvs[int(addr)*16+int(blk4x4Idx[j/4][i/4]):][:step*step/16]
+
+			for k := range q {
+				q[k] = m
 			}
 
 			if merge {
@@ -301,10 +301,10 @@ func (d *Decoder) directTemporal(addr int32, x, y, w, h int) {
 		for i := x; i < x+w; i += step {
 			m := d.temporalAt(addr, i, j)
 
-			for jj := j; jj < j+step; jj += 4 {
-				for ii := i; ii < i+step; ii += 4 {
-					d.mvs[int(addr)*16+int(blk4x4Idx[jj/4][ii/4])] = m
-				}
+			q := d.mvs[int(addr)*16+int(blk4x4Idx[j/4][i/4]):][:step*step/16]
+
+			for k := range q {
+				q[k] = m
 			}
 
 			if merge {

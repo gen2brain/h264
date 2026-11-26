@@ -1073,6 +1073,22 @@ var subParts = [4][]partition{
 }
 
 func (d *Decoder) storeMV(addr int32, x, y, w, h, list int, mv [2]int16, refIdx int8, ref int32) {
+	if w >= 8 && h >= 8 {
+		for j := y; j < y+h; j += 8 {
+			for i := x; i < x+w; i += 8 {
+				q := d.mvs[int(addr)*16+j/8*8+i/8*4:][:4]
+
+				for k := range q {
+					q[k].mv[list] = mv
+					q[k].refIdx[list] = refIdx
+					q[k].ref[list] = ref
+				}
+			}
+		}
+
+		return
+	}
+
 	for j := y; j < y+h; j += 4 {
 		for i := x; i < x+w; i += 4 {
 			blk := blk4x4Idx[j/4][i/4]
@@ -1085,6 +1101,20 @@ func (d *Decoder) storeMV(addr int32, x, y, w, h, list int, mv [2]int16, refIdx 
 }
 
 func (d *Decoder) clearMV(addr int32, x, y, w, h int) {
+	if w >= 8 && h >= 8 {
+		for j := y; j < y+h; j += 8 {
+			for i := x; i < x+w; i += 8 {
+				q := d.mvs[int(addr)*16+j/8*8+i/8*4:][:4]
+
+				for k := range q {
+					q[k] = mvInfo{refIdx: [2]int8{-1, -1}}
+				}
+			}
+		}
+
+		return
+	}
+
 	for j := y; j < y+h; j += 4 {
 		for i := x; i < x+w; i += 4 {
 			blk := blk4x4Idx[j/4][i/4]
@@ -1094,6 +1124,20 @@ func (d *Decoder) clearMV(addr int32, x, y, w, h int) {
 }
 
 func (d *Decoder) storeRefIdx(addr int32, x, y, w, h, list int, refIdx int8) {
+	if w >= 8 && h >= 8 {
+		for j := y; j < y+h; j += 8 {
+			for i := x; i < x+w; i += 8 {
+				q := d.mvs[int(addr)*16+j/8*8+i/8*4:][:4]
+
+				for k := range q {
+					q[k].refIdx[list] = refIdx
+				}
+			}
+		}
+
+		return
+	}
+
 	for j := y; j < y+h; j += 4 {
 		for i := x; i < x+w; i += 4 {
 			blk := blk4x4Idx[j/4][i/4]

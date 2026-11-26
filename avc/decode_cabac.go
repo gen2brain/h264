@@ -845,6 +845,20 @@ func (d *Decoder) mvdSum(n *neighbors, addr int32, xN, yN, curBlk, comp, list in
 }
 
 func (d *Decoder) storeMVD(addr int32, x, y, w, h, list int, mvd [2]int16) {
+	if w >= 8 && h >= 8 {
+		for j := y; j < y+h; j += 8 {
+			for i := x; i < x+w; i += 8 {
+				q := d.mvd[int(addr)*64+j/8*32+i/8*16+list*2:][:14]
+
+				for k := 0; k < 16; k += 4 {
+					q[k], q[k+1] = mvd[0], mvd[1]
+				}
+			}
+		}
+
+		return
+	}
+
 	for j := y; j < y+h; j += 4 {
 		for i := x; i < x+w; i += 4 {
 			blk := blk4x4Idx[j/4][i/4]
