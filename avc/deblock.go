@@ -795,6 +795,12 @@ func (d *Decoder) edgeParamsFor(pAddr, qAddr int32, sp *sliceParams, comp int) e
 }
 
 func (d *Decoder) deblockMB(addr int32, sp *sliceParams) {
+	if !d.mbaff {
+		d.deblockMBFrame(addr, sp)
+
+		return
+	}
+
 	mb := &d.mbs[addr]
 	lay := d.layout(addr)
 
@@ -810,6 +816,99 @@ func (d *Decoder) deblockMB(addr int32, sp *sliceParams) {
 	d.deblockInner(addr, mb, lay, sp, coded, chroma, true)
 	d.deblockTopEdge(addr, mb, lay, &n, sp, chroma)
 	d.deblockInner(addr, mb, lay, sp, coded, chroma, false)
+}
+
+func (d *Decoder) deblockMBFrame(addr int32, sp *sliceParams) {
+	mb := &d.mbs[addr]
+	pic := d.cur
+	pos := d.mbPos[addr]
+	lay := mbLayout{pic: pic, x: int(pos.col) * 16, y: int(pos.row) * 16}
+
+	d.innerSet = false
+
+	chroma := pic.WidthC != 0
+	coded := codedMask(mb)
+
+	qBase := lay.y*pic.StrideY + lay.x
+	cx, cy := d.chromaOrigin(lay)
+	qc := cy*pic.StrideC + cx
+
+	if pos.col != 0 && !d.deblockAcross(sp, addr, addr-1) {
+		var bs [4]int32
+
+		if any := d.edgeStrengths(&bs, addr-1, addr, mb, coded, true); any != 0 {
+			e := d.edgePair(addr-1, addr, sp)
+
+			filterLumaEdge(pic.Y, qBase, -1, pic.StrideY, &bs, &e[0])
+
+			if chroma {
+				d.filterChromaMbEdge(pic.Cb, qc, -1, pic.StrideC, &bs, &e[0], true)
+				d.filterChromaMbEdge(pic.Cr, qc, -1, pic.StrideC, &bs, &e[1], true)
+			}
+		}
+	}
+
+	d.deblockInner(addr, mb, lay, sp, coded, chroma, true)
+
+	if addr >= d.mbWidth && !d.deblockAcross(sp, addr, addr-d.mbWidth) {
+		var bs [4]int32
+
+		if any := d.edgeStrengths(&bs, addr-d.mbWidth, addr, mb, coded, false); any != 0 {
+			e := d.edgePair(addr-d.mbWidth, addr, sp)
+
+			filterLumaEdge(pic.Y, qBase, -pic.StrideY, 1, &bs, &e[0])
+
+			if chroma {
+				filterChromaEdge(pic.Cb, qc, -pic.StrideC, 1, &bs, &e[0])
+				filterChromaEdge(pic.Cr, qc, -pic.StrideC, 1, &bs, &e[1])
+			}
+		}
+	}
+
+	d.deblockInner(addr, mb, lay, sp, coded, chroma, false)
+}
+
+func (d *Decoder) edgeStrengths(bs *[4]int32, pAddr, qAddr int32, q *mbInfo, coded uint16, vertical bool) int32 {
+	p := &d.mbs[pAddr]
+	frames := !d.fieldPic && !p.field && !q.field
+
+	if p.intra || q.intra {
+		v := int32(4)
+		if !vertical && !frames {
+			v = 3
+		}
+
+		*bs = [4]int32{v, v, v, v}
+
+		return v
+	}
+
+	limit := int32(4)
+	if !frames {
+		limit = 2
+	}
+
+	var any int32
+
+	for g := range 4 {
+		pBlk, qBit := blk4x4Idx[g][3], g*4
+		if !vertical {
+			pBlk, qBit = blk4x4Idx[3][g], g
+		}
+
+		qBlk := blk4x4Idx[qBit/4][qBit%4]
+
+		switch {
+		case coded>>qBit&1 != 0 || p.coded(pBlk):
+			bs[g] = 2
+		default:
+			bs[g] = motionStrength(d.mvAt(pAddr, pBlk), d.mvAt(qAddr, qBlk), limit)
+		}
+
+		any |= bs[g]
+	}
+
+	return any
 }
 
 func codedMask(mb *mbInfo) uint16 {
