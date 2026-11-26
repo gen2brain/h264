@@ -612,6 +612,81 @@ func TestCombineWeightAsm(t *testing.T) {
 	}
 }
 
+func TestCombineWeight16Asm(t *testing.T) {
+	var (
+		probe = biWeight{w0: 1, w1: 1, maxVal: 1023}
+		flat  [256]uint16
+		out   [64]uint16
+	)
+
+	if !combineWeight16(&out[0], 8, &flat[0], &flat[0], 8, 8, &probe) {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(23, 24))
+
+	const stride = 40
+
+	var a, b [256]uint16
+
+	sizes := [][2]int{
+		{16, 16}, {16, 8}, {8, 16}, {8, 8}, {8, 4}, {4, 8}, {4, 4}, {4, 2}, {2, 4}, {2, 2}, {2, 8}, {16, 4},
+	}
+
+	for _, depth := range []int{9, 12, 14} {
+		maxVal := int32(1)<<depth - 1
+		shift := depth - 8
+
+		for kind := range 5 {
+			tapSource16(a[:], kind, uint16(maxVal), rng)
+			tapSource16(b[:], 4-kind, uint16(maxVal), rng)
+
+			for _, logWD := range []uint32{0, 1, 5, 7} {
+				for _, w0 := range []int32{-128, -64, -1, 0, 1, 1 << logWD, 64, 127, 192} {
+					for _, w1 := range []int32{w0, 1 << logWD, -w0, 3, 127, -128} {
+						for _, o := range []int32{0, 1, -1, 127, -128} {
+							wt := biWeight{
+								w0: w0, w1: w1, o0: o << shift, o1: (o/2 - 3) << shift,
+								logWD: logWD, maxVal: maxVal,
+							}
+
+							for _, s := range sizes {
+								w, h := s[0], s[1]
+
+								want := make([]uint16, stride*48)
+								got := make([]uint16, stride*48)
+
+								for i := range want {
+									want[i] = 0xa5a5
+									got[i] = 0xa5a5
+								}
+
+								round := int32(1) << logWD
+
+								for j := range h {
+									for i := range w {
+										v := (int32(a[j*w+i])*w0 + int32(b[j*w+i])*w1 + round) >> (logWD + 1)
+										want[j*stride+i] = uint16(clip1(v+(wt.o0+wt.o1+1)>>1, maxVal))
+									}
+								}
+
+								combineWeight16(&got[0], stride, &a[0], &b[0], w, h, &wt)
+
+								for i := range want {
+									if want[i] != got[i] {
+										t.Fatalf("%d-bit kind %d %dx%d w0 %d w1 %d o %d denom %d: sample %d is %d, want %d",
+											depth, kind, w, h, w0, w1, o, logWD, i, got[i], want[i])
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestMcCopy16Asm(t *testing.T) {
 	k := mcCopy16Asm
 	if k == nil {

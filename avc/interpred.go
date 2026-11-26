@@ -706,6 +706,11 @@ func combineWide(dst []uint16, stride int, a, b *[256]uint16, w, h int, wt *biWe
 
 		return
 	}
+
+	if combineWeight16(&dst[0], stride, &a[0], &b[0], w, h, wt) {
+		return
+	}
+
 	for j := range h {
 		for i := range w {
 			v := (int32(a[j*w+i])*wt.w0 + int32(b[j*w+i])*wt.w1 + round) >> shift

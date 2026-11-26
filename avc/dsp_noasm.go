@@ -13,6 +13,10 @@ func combineWeight(dst *uint8, dstStride int, a, b *uint8, w, h int, wt *biWeigh
 	return false
 }
 
+func combineWeight16(dst *uint16, dstStride int, a, b *uint16, w, h int, wt *biWeight) bool {
+	return false
+}
+
 func coeffLevel(c *cabac, dst *int32, scan *uint8, sig *[64]uint8, numCoeff, absBase, gt1 int) bool {
 	return false
 }

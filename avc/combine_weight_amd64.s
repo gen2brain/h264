@@ -162,3 +162,139 @@ v16:
 
 	VZEROUPPER
 	RET
+
+#define wMax   20
+
+#define SAMPLES16(R0, R1, R2, R3, W, RND, SH, OFF, MAX) \
+	VMOVDQU    (SI), R0      \
+	VMOVDQU    (DX), R1      \
+	VPUNPCKLWD R1, R0, R2    \
+	VPUNPCKHWD R1, R0, R3    \
+	VPMADDWD   W, R2, R2     \
+	VPMADDWD   W, R3, R3     \
+	VPADDD     RND, R2, R2   \
+	VPADDD     RND, R3, R3   \
+	VPSRAD     SH, R2, R2    \
+	VPSRAD     SH, R3, R3    \
+	VPADDD     OFF, R2, R2   \
+	VPADDD     OFF, R3, R3   \
+	VPACKUSDW  R3, R2, R2    \
+	VPMINUW    MAX, R2, R2
+
+// func combineWeight16AVX2(dst *uint16, dstStride int, a, b *uint16, w, h int, wt *biWeight)
+TEXT ·combineWeight16AVX2(SB), NOSPLIT, $0-56
+	MOVQ dst+0(FP), DI
+	MOVQ dstStride+8(FP), R10
+	SHLQ $1, R10
+	MOVQ a+16(FP), SI
+	MOVQ b+24(FP), DX
+	MOVQ w+32(FP), R8
+	MOVQ h+40(FP), R9
+	MOVQ wt+48(FP), R11
+
+	MOVL         wW0(R11), AX
+	MOVL         wW1(R11), CX
+	ANDL         $0xffff, AX
+	SHLL         $16, CX
+	ORL          CX, AX
+	MOVL         AX, X8
+	VPBROADCASTD X8, Y8
+
+	MOVL         wLogWD(R11), CX
+	MOVL         $1, AX
+	SHLL         CX, AX
+	MOVL         AX, X9
+	VPBROADCASTD X9, Y9
+
+	INCL CX
+	MOVL CX, X11
+
+	MOVL         wO0(R11), AX
+	ADDL         wO1(R11), AX
+	INCL         AX
+	SARL         $1, AX
+	MOVL         AX, X10
+	VPBROADCASTD X10, Y10
+
+	MOVL         wMax(R11), AX
+	MOVL         AX, X12
+	VPBROADCASTW X12, Y12
+
+	CMPQ R8, $16
+	JEQ  w16
+	CMPQ R8, $8
+	JEQ  w8
+	CMPQ R8, $4
+	JEQ  w4
+
+w2:
+	SAMPLES16(X0, X1, X2, X3, X8, X9, X11, X10, X12)
+
+	VMOVD   X2, (DI)
+	ADDQ    R10, DI
+	VPEXTRD $1, X2, AX
+	MOVL    AX, (DI)
+	ADDQ    R10, DI
+
+	CMPQ R9, $2
+	JEQ  w2done
+
+	VPEXTRD $2, X2, AX
+	MOVL    AX, (DI)
+	ADDQ    R10, DI
+	VPEXTRD $3, X2, AX
+	MOVL    AX, (DI)
+	ADDQ    R10, DI
+
+	ADDQ $16, SI
+	ADDQ $16, DX
+	SUBQ $4, R9
+	JNZ  w2
+
+w2done:
+	VZEROUPPER
+	RET
+
+w4:
+	SAMPLES16(X0, X1, X2, X3, X8, X9, X11, X10, X12)
+
+	VMOVQ   X2, (DI)
+	ADDQ    R10, DI
+	VMOVHPS X2, (DI)
+	ADDQ    R10, DI
+
+	ADDQ $16, SI
+	ADDQ $16, DX
+	SUBQ $2, R9
+	JNZ  w4
+
+	VZEROUPPER
+	RET
+
+w8:
+	SAMPLES16(X0, X1, X2, X3, X8, X9, X11, X10, X12)
+
+	VMOVDQU X2, (DI)
+
+	ADDQ $16, SI
+	ADDQ $16, DX
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  w8
+
+	VZEROUPPER
+	RET
+
+w16:
+	SAMPLES16(Y0, Y1, Y2, Y3, Y8, Y9, X11, Y10, Y12)
+
+	VMOVDQU Y2, (DI)
+
+	ADDQ $32, SI
+	ADDQ $32, DX
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  w16
+
+	VZEROUPPER
+	RET

@@ -127,6 +127,19 @@ func combineWeight(dst *uint8, dstStride int, a, b *uint8, w, h int, wt *biWeigh
 	return true
 }
 
+//go:noescape
+func combineWeight16AVX2(dst *uint16, dstStride int, a, b *uint16, w, h int, wt *biWeight)
+
+func combineWeight16(dst *uint16, dstStride int, a, b *uint16, w, h int, wt *biWeight) bool {
+	if !hasAVX2 {
+		return false
+	}
+
+	combineWeight16AVX2(dst, dstStride, a, b, w, h, wt)
+
+	return true
+}
+
 func dspInit() {
 	significanceAsm = significanceAMD64
 	mcCopy8Asm = mcCopy8SSE
