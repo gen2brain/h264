@@ -753,3 +753,39 @@ func peekSlicePPSID(rbsp []byte) uint32 {
 
 	return c.ue()
 }
+
+func FuzzHeaders(f *testing.F) {
+	data, err := os.ReadFile(filepath.Join("testdata", "p_cabac.264"))
+	if err != nil {
+		f.Fatal(err)
+	}
+
+	var (
+		sps *SPS
+		pps *PPS
+	)
+
+	for _, n := range SplitAnnexB(data) {
+		switch n.Type {
+		case NALSPS:
+			if sps, err = ParseSPS(n.RBSP); err != nil {
+				f.Fatal(err)
+			}
+		case NALPPS:
+			if pps, err = ParsePPS(n.RBSP, sps); err != nil {
+				f.Fatal(err)
+			}
+		}
+
+		f.Add(n.RBSP)
+	}
+
+	f.Fuzz(func(t *testing.T, rbsp []byte) {
+		ParseSPS(rbsp)
+		ParsePPS(rbsp, sps)
+
+		for _, nal := range []NALUnit{{Type: NALSlice, RefIDC: 1}, {Type: NALSliceIDR, RefIDC: 3}, {Type: NALSlice}} {
+			ParseSliceHeader(rbsp, nal, sps, pps)
+		}
+	})
+}

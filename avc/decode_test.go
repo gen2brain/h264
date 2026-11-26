@@ -509,7 +509,7 @@ func conformanceVectors(t *testing.T, s conformanceSuite, roots []string) ([]con
 	return nil, ""
 }
 
-func seedStreams(t *testing.T) []string {
+func seedStreams(t testing.TB) []string {
 	t.Helper()
 
 	files, err := filepath.Glob(filepath.Join("testdata", "*.264"))
@@ -1524,4 +1524,62 @@ func TestRepeatedSlice(t *testing.T) {
 			}
 		})
 	}
+}
+
+func fuzzDecode(data []byte, threads int) []byte {
+	d := Decoder{Threads: threads, SizeLimit: 1 << 18}
+
+	sum := md5.New()
+	pics := 0
+
+	add := func(list []*Picture) {
+		for _, p := range list {
+			if pics < 64 {
+				sum.Write(planarAs(p, ""))
+			}
+
+			pics++
+
+			p.Release()
+		}
+	}
+
+	for _, nal := range SplitAnnexB(data) {
+		list, _ := d.DecodeNAL(nal)
+		add(list)
+	}
+
+	add(d.Flush())
+
+	return sum.Sum(nil)
+}
+
+func FuzzDecode(f *testing.F) {
+	for _, path := range seedStreams(f) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			f.Fatal(err)
+		}
+
+		f.Add(data)
+	}
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		serial := fuzzDecode(data, 1)
+
+		done := make(chan []byte, 1)
+
+		go func() {
+			done <- fuzzDecode(data, 4)
+		}()
+
+		select {
+		case threaded := <-done:
+			if !bytes.Equal(threaded, serial) {
+				t.Fatal("threaded output differs from serial")
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("threaded decode did not finish")
+		}
+	})
 }
