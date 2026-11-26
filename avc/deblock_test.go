@@ -236,7 +236,7 @@ func testDeblockLuma16(t *testing.T, column bool) {
 
 					for _, bs := range [][4]int32{
 						{0, 0, 0, 0}, {1, 0, 2, 3}, {3, 3, 3, 3}, {1, 1, 1, 1},
-						{2, 0, 0, 1}, {0, 3, 0, 2}, {3, 2, 1, 0}, {2, 2, 2, 2},
+						{2, 0, 0, 1}, {0, 3, 0, 2}, {3, 2, 1, 0}, {2, 2, 2, 2}, {4, 4, 4, 4},
 					} {
 						base := make([]uint16, stride*rows)
 						for i := range base {
@@ -251,11 +251,18 @@ func testDeblockLuma16(t *testing.T, column bool) {
 						for g, bS := range bs {
 							v := uint64(0xffff)
 
-							if bS != 0 {
+							o := off + 4*g*step
+
+							switch bS {
+							case 0:
+							case 4:
+								for range 4 {
+									filterLumaStrong16(want, o+pStep, pStep, want, o, -pStep, &e)
+									o += step
+								}
+							default:
 								t0 := int32(tc0Table[idx][bS-1]) << shift
 								v = uint64(t0)
-
-								o := off + 4*g*step
 
 								for range 4 {
 									filterLumaNormal16(want, o+pStep, pStep, want, o, -pStep, t0, &e)
@@ -266,7 +273,20 @@ func testDeblockLuma16(t *testing.T, column bool) {
 							tc |= v << (16 * g)
 						}
 
-						k(&got[off], stride, tc, e.alphaY, e.betaY, e.maxY)
+						if bs[0] == 4 {
+							s := deblockLuma16RowStrongAsm
+							if column {
+								s = deblockLuma16ColStrongAsm
+							}
+
+							if s == nil {
+								continue
+							}
+
+							s(&got[off], stride, e.alphaY, e.betaY)
+						} else {
+							k(&got[off], stride, tc, e.alphaY, e.betaY, e.maxY)
+						}
 
 						for i := range want {
 							if want[i] != got[i] {

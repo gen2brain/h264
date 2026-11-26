@@ -22,6 +22,12 @@ func deblockLuma16RowNEON(pix *uint16, stride int, tc0 uint64, alpha, beta, maxV
 func deblockLuma16ColNEON(pix *uint16, stride int, tc0 uint64, alpha, beta, maxVal int32)
 
 //go:noescape
+func deblockLuma16RowStrongNEON(pix *uint16, stride int, alpha, beta int32)
+
+//go:noescape
+func deblockLuma16ColStrongNEON(pix *uint16, stride int, alpha, beta int32)
+
+//go:noescape
 func deblockLumaColNEON(pix *uint8, stride int, tc0 uint64, alpha, beta int32)
 
 //go:noescape
@@ -115,6 +121,8 @@ func dspInit() {
 	deblockLumaRowAsm = deblockLumaRowNEON
 	deblockLuma16RowAsm = deblockLuma16RowNEON
 	deblockLuma16ColAsm = deblockLuma16ColNEON
+	deblockLuma16RowStrongAsm = deblockLuma16RowStrongNEON
+	deblockLuma16ColStrongAsm = deblockLuma16ColStrongNEON
 	deblockLumaColAsm = deblockLumaColNEON
 
 	deblockLumaRowStrongAsm = deblockLumaRowStrongNEON

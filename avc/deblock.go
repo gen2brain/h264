@@ -531,8 +531,21 @@ func filterLumaEdge16(pix []uint16, off, pStep, step int, bs *[4]int32, e *edgeP
 	}
 
 	if k != nil && e.maxY <= 4095 {
-		if tc, strong := rowStrengths(bs, e); !strong {
+		tc, strong := rowStrengths(bs, e)
+
+		if !strong {
 			k(&pix[off], stride, tc, e.alphaY, e.betaY, e.maxY)
+
+			return
+		}
+
+		s := deblockLuma16RowStrongAsm
+		if step != 1 {
+			s = deblockLuma16ColStrongAsm
+		}
+
+		if s != nil {
+			s(&pix[off], stride, e.alphaY, e.betaY)
 
 			return
 		}

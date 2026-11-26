@@ -757,3 +757,114 @@ cols16:
 	BNEZ X31, cols16
 
 	RET
+
+// func deblockLuma16RowStrongRVV(pix *uint16, stride int, alpha, beta int32)
+TEXT ·deblockLuma16RowStrongRVV(SB), NOSPLIT, $0-24
+	MOV  pix+0(FP), X10
+	MOV  stride+8(FP), X11
+	MOVW alpha+16(FP), X13
+	MOVW beta+20(FP), X14
+
+	SLLI $1, X11
+
+	SUB X11, X10, X16
+	SUB X11, X16, X17
+	SUB X11, X17, X18
+	SUB X11, X18, X19
+	ADD X11, X10, X20
+	ADD X11, X20, X21
+	ADD X11, X21, X22
+
+	MOV $16, X31
+
+srows16:
+	VSETVLI X31, E16, M1, TA, MA, X28
+
+	VLE16V (X19), V1
+	VLE16V (X18), V2
+	VLE16V (X17), V3
+	VLE16V (X16), V4
+	VLE16V (X10), V5
+	VLE16V (X20), V6
+	VLE16V (X21), V7
+	VLE16V (X22), V8
+
+	STRONG
+
+	VSE16V V2, (X18)
+	VSE16V V3, (X17)
+	VSE16V V4, (X16)
+	VSE16V V5, (X10)
+	VSE16V V6, (X20)
+	VSE16V V7, (X21)
+
+	SLLI $1, X28, X5
+	ADD  X5, X10
+	ADD  X5, X16
+	ADD  X5, X17
+	ADD  X5, X18
+	ADD  X5, X19
+	ADD  X5, X20
+	ADD  X5, X21
+	ADD  X5, X22
+
+	SUB  X28, X31
+	BNEZ X31, srows16
+
+	RET
+
+// func deblockLuma16ColStrongRVV(pix *uint16, stride int, alpha, beta int32)
+TEXT ·deblockLuma16ColStrongRVV(SB), NOSPLIT, $0-24
+	MOV  pix+0(FP), X10
+	MOV  stride+8(FP), X11
+	MOVW alpha+16(FP), X13
+	MOVW beta+20(FP), X14
+
+	SLLI $1, X11
+
+	ADD $-2, X10, X16
+	ADD $-4, X10, X17
+	ADD $-6, X10, X18
+	ADD $-8, X10, X19
+	ADD $2, X10, X20
+	ADD $4, X10, X21
+	ADD $6, X10, X22
+
+	MOV $16, X31
+
+scols16:
+	VSETVLI X31, E16, M1, TA, MA, X28
+
+	VLSE16V (X19), X11, V1
+	VLSE16V (X18), X11, V2
+	VLSE16V (X17), X11, V3
+	VLSE16V (X16), X11, V4
+	VLSE16V (X10), X11, V5
+	VLSE16V (X20), X11, V6
+	VLSE16V (X21), X11, V7
+	VLSE16V (X22), X11, V8
+
+	STRONG
+
+	VSSE16V V2, X11, (X18)
+	VSSE16V V3, X11, (X17)
+	VSSE16V V4, X11, (X16)
+	VSSE16V V5, X11, (X10)
+	VSSE16V V6, X11, (X20)
+	VSSE16V V7, X11, (X21)
+
+	MUL X28, X11, X29
+
+	ADD X29, X10
+	ADD X29, X16
+	ADD X29, X17
+	ADD X29, X18
+	ADD X29, X19
+	ADD X29, X20
+	ADD X29, X21
+	ADD X29, X22
+
+	SUB  X28, X31
+	BNEZ X31, scols16
+
+	RET
