@@ -969,6 +969,39 @@ func (d *Decoder) edgePair(pAddr, qAddr int32, sp *sliceParams) [2]edgeParams {
 	return [2]edgeParams{d.edgeParamsFor(pAddr, qAddr, sp, 0), d.edgeParamsFor(pAddr, qAddr, sp, 1)}
 }
 
+func (d *Decoder) motionEdges(mb *mbInfo) (v, h uint8) {
+	switch mb.typ {
+	case mbTypePSkip, mbTypeP16x16, mbTypeB16x16:
+		return 0, 0
+	case mbTypeP16x8, mbTypeB16x8:
+		return 0, 2
+	case mbTypeP8x16, mbTypeB8x16:
+		return 2, 0
+	case mbTypeBSkip, mbTypeBDirect:
+		if d.direct8x8 {
+			return 2, 2
+		}
+	case mbTypeP8x8:
+		for _, t := range mb.subTypes {
+			if t != 0 {
+				return 7, 7
+			}
+		}
+
+		return 2, 2
+	case mbTypeB8x8:
+		for _, t := range mb.subTypes {
+			if t == 0 && !d.direct8x8 || t != 0 && bSubShape[t] != 0 {
+				return 7, 7
+			}
+		}
+
+		return 2, 2
+	}
+
+	return 7, 7
+}
+
 // uniformMotion reports a macroblock coded as one inter partition.
 func uniformMotion(mb *mbInfo) bool {
 	switch mb.typ {
@@ -983,8 +1016,18 @@ func uniformMotion(mb *mbInfo) bool {
 func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, sp *sliceParams, coded uint16,
 	chroma, vertical bool,
 ) {
-	if mb.cbpLuma == 0 && uniformMotion(mb) {
-		return
+	motion := uint8(7)
+	if !mb.intra {
+		v, h := d.motionEdges(mb)
+
+		motion = h
+		if vertical {
+			motion = v
+		}
+
+		if coded == 0 && motion == 0 {
+			return
+		}
 	}
 
 	p := lay.pic
@@ -1005,8 +1048,6 @@ func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, sp *slicePa
 	if !vertical {
 		shift = d.subHShift
 	}
-
-	uniform := uniformMotion(mb)
 
 	limit := int32(4)
 	if d.fieldPic || mb.field {
@@ -1036,7 +1077,7 @@ func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, sp *slicePa
 				bs[g] = 3
 			case coded>>(pRow*4+pCol)&1|coded>>(qRow*4+qCol)&1 != 0:
 				bs[g] = 2
-			case uniform:
+			case motion&(1<<(edge/4-1)) == 0:
 			default:
 				bs[g] = motionStrength(d.mvAt(addr, blk4x4Idx[pRow][pCol]), d.mvAt(addr, blk4x4Idx[qRow][qCol]), limit)
 			}
