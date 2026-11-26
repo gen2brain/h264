@@ -86,6 +86,10 @@ func (d *Decoder) decodeSliceDataCABAC(nal NALUnit, h *SliceHeader) error {
 			return errInvalidf("macroblock %d past the end of the picture", addr)
 		}
 
+		if d.mbs[addr].sliceID != noSlice {
+			return errInvalidf("macroblock %d in two slices", addr)
+		}
+
 		if d.mbaff && addr%2 == 0 {
 			d.useFieldMB(d.inferField(addr))
 		}

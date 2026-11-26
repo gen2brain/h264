@@ -762,6 +762,7 @@ func (d *Decoder) applySlice(j *sliceJob) {
 	d.selectPlane(j.plane)
 
 	d.sliceID = j.sliceID
+	d.mbStarted = -1
 
 	d.doneNext = int32(j.h.FirstMbInSlice)
 	if d.mbaff {

@@ -1476,3 +1476,52 @@ func TestResidualBlockCAVLC(t *testing.T) {
 		t.Fatalf("only %d blocks decoded", blocks)
 	}
 }
+
+func TestRepeatedSlice(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("testdata", "slices4*.264"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no multi-slice streams: %v", err)
+	}
+
+	for _, path := range files {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			nals := SplitAnnexB(data)
+			want := decodePastErrors(nals, 1, false)
+
+			var slices []int
+
+			for i, n := range nals {
+				if n.Type.IsVCL() {
+					slices = append(slices, i)
+				}
+			}
+
+			for _, k := range []int{0, 1, len(slices)/2 + 1, len(slices) - 1} {
+				at := slices[k]
+
+				stream := append(append(append([]NALUnit(nil), nals[:at+1]...), nals[at]), nals[at+1:]...)
+
+				d := Decoder{Threads: 1}
+
+				for i, n := range stream {
+					_, err := d.DecodeNAL(n)
+
+					if repeated := i == at+1; repeated != errors.Is(err, ErrInvalid) {
+						t.Fatalf("slice %d repeated, NAL %d: %v", k, i, err)
+					}
+				}
+
+				for _, threads := range []int{1, 4} {
+					if got := decodePastErrors(stream, threads, false); !bytes.Equal(got, want) {
+						t.Fatalf("slice %d repeated, %d threads: output differs at byte %d", k, threads, firstDiff(got, want))
+					}
+				}
+			}
+		})
+	}
+}

@@ -424,6 +424,10 @@ func (d *Decoder) decodeSliceDataCAVLC(nal NALUnit, h *SliceHeader) error {
 					return errInvalidf("skipped macroblock %d past the end of the picture", addr)
 				}
 
+				if d.mbs[addr].sliceID != noSlice {
+					return errInvalidf("macroblock %d in two slices", addr)
+				}
+
 				if d.mbaff && addr%2 == 0 {
 					skipTop = addr
 					addr++
@@ -460,6 +464,10 @@ func (d *Decoder) decodeSliceDataCAVLC(nal NALUnit, h *SliceHeader) error {
 
 		if addr >= total {
 			return errInvalidf("macroblock %d past the end of the picture", addr)
+		}
+
+		if d.mbs[addr].sliceID != noSlice {
+			return errInvalidf("macroblock %d in two slices", addr)
 		}
 
 		if d.mbaff && (addr%2 == 0 || prevSkipped) {
