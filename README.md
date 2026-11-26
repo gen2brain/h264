@@ -15,6 +15,8 @@ for _, nal := range avc.SplitAnnexB(data) {
     pics, err := d.DecodeNAL(nal)
     ...
 }
+
+pics := d.Flush()
 ```
 
 Decode the video track of an MP4 file:
