@@ -87,7 +87,9 @@ func (p *Picture) plane(id int) *Picture {
 }
 
 func (p *Picture) buildViews() {
-	if p.separate || p.ChromaFormat == 3 {
+	planes := p.separate || p.ChromaFormat == 3
+
+	if planes {
 		for id := range p.views {
 			v := p.plane(id)
 			v.prog = p.prog
@@ -97,8 +99,16 @@ func (p *Picture) buildViews() {
 		}
 	}
 
-	p.field(parTop).prog = p.prog
-	p.field(parBot).prog = p.prog
+	for par := range 2 {
+		f := p.field(par)
+		f.prog = p.prog
+
+		if planes {
+			for id := range f.views {
+				f.plane(id).prog = p.prog
+			}
+		}
+	}
 }
 
 func (p *Picture) field(bottom int) *Picture {
@@ -111,6 +121,7 @@ func (p *Picture) field(bottom int) *Picture {
 
 	f.pool, f.refs = nil, 0
 	f.fields = [2]*Picture{}
+	f.views = [3]*Picture{}
 
 	f.Height = p.Height / 2
 	f.HeightC = p.HeightC / 2
