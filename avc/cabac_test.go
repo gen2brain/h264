@@ -550,22 +550,6 @@ func decodeLevels(c *cabac, dst *[64]int32, scan *[64]uint8, sig *[64]uint8, num
 	}
 }
 
-func decodeResidualSequential(c *cabac, dst *[64]int32, scan *[64]uint8, b sigBlock) int {
-	var sig [64]uint8
-
-	sigBase := int(sigCoeffOffset[b.field][b.cat])
-	lastBase := int(lastCoeffOffset[b.field][b.cat])
-	numCoeff := c.significance(&sig, sigBase, lastBase, b.sigTab, b.lastTab, b.maxCoeff)
-	gt1 := 0
-	if b.cat == 3 {
-		gt1 = 1
-	}
-
-	decodeLevels(c, dst, scan, &sig, numCoeff, int(coeffAbsLevelOffset[b.cat]), gt1)
-
-	return numCoeff
-}
-
 func decodeResidualFused(c *cabac, dst *[64]int32, scan *[64]uint8, b sigBlock) int {
 	var sig [64]uint8
 

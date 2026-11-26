@@ -20,7 +20,6 @@ const (
 	ctxRemIntraMode   = 69
 	ctxCBPLuma        = 73
 	ctxCBPChroma      = 77
-	ctxEndOfSlice     = 276
 	ctxTransform8x8   = 399
 )
 
