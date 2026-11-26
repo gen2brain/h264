@@ -296,29 +296,7 @@ func TestAgainstFFmpeg(t *testing.T) {
 }
 
 func TestFieldSamples(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "avc", "testdata", "paff_mbaff_b.264"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var d avc.Decoder
-
-	var want [][]byte
-
-	for _, nal := range avc.SplitAnnexB(data) {
-		pics, err := d.DecodeNAL(nal)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		for _, p := range pics {
-			want = append(want, picturePlanes(p))
-		}
-	}
-
-	for _, p := range d.Flush() {
-		want = append(want, picturePlanes(p))
-	}
+	want := annexBPictures(t, "paff_mbaff_b.264")
 
 	f := open(t, filepath.Join("testdata", "paff.mp4"))
 
@@ -877,10 +855,10 @@ func rawNALs(data []byte) [][]byte {
 	return nals
 }
 
-func avcFile(t *testing.T, groups [][]int, entries int) []byte {
+func avcFile(t *testing.T, path string, groups [][]int, entries int) []byte {
 	t.Helper()
 
-	data, err := os.ReadFile(filepath.Join("..", "avc", "testdata", "paff_mbaff_b.264"))
+	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -968,29 +946,7 @@ func avcFile(t *testing.T, groups [][]int, entries int) []byte {
 }
 
 func TestFieldLayouts(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "avc", "testdata", "paff_mbaff_b.264"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var d avc.Decoder
-
-	var want [][]byte
-
-	for _, nal := range avc.SplitAnnexB(data) {
-		pics, err := d.DecodeNAL(nal)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		for _, p := range pics {
-			want = append(want, picturePlanes(p))
-		}
-	}
-
-	for _, p := range d.Flush() {
-		want = append(want, picturePlanes(p))
-	}
+	want := annexBPictures(t, "paff_mbaff_b.264")
 
 	cases := []struct {
 		name    string
@@ -1004,7 +960,7 @@ func TestFieldLayouts(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			f, err := openBytes(t, avcFile(t, c.groups, c.entries))
+			f, err := openBytes(t, avcFile(t, filepath.Join("..", "avc", "testdata", "paff_mbaff_b.264"), c.groups, c.entries))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1038,4 +994,78 @@ func TestFieldLayouts(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRedundantSlices(t *testing.T) {
+	want := annexBPictures(t, "p_cavlc.264")
+
+	var groups [][]int
+	for i := range len(want) {
+		groups = append(groups, []int{2 * i, 2*i + 1})
+	}
+
+	file := avcFile(t, filepath.Join("testdata", "redundant_cavlc.264"), groups, 1)
+
+	f, err := openBytes(t, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	v, err := NewVideo(f.Video())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	n := 0
+
+	for {
+		p, _, err := v.Next()
+		if err == io.EOF {
+			break
+		}
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if n >= len(want) || !bytes.Equal(picturePlanes(p), want[n]) {
+			t.Fatalf("picture %d differs from the stream without redundant slices", n)
+		}
+
+		n++
+	}
+
+	if n != len(want) || len(v.pts) != 0 {
+		t.Errorf("%d pictures of %d, %d presentation times left", n, len(want), len(v.pts))
+	}
+}
+
+func annexBPictures(t *testing.T, name string) [][]byte {
+	t.Helper()
+
+	data, err := os.ReadFile(filepath.Join("..", "avc", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var d avc.Decoder
+
+	var pics [][]byte
+
+	for _, nal := range avc.SplitAnnexB(data) {
+		out, err := d.DecodeNAL(nal)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, p := range out {
+			pics = append(pics, picturePlanes(p))
+		}
+	}
+
+	for _, p := range d.Flush() {
+		pics = append(pics, picturePlanes(p))
+	}
+
+	return pics
 }

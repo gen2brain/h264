@@ -250,6 +250,10 @@ func (v *Video) startsPicture(nal avc.NALUnit) bool {
 		return true
 	}
 
+	if h.RedundantPicCnt > 0 {
+		return false
+	}
+
 	if sps.SeparateColourPlane && h.ColourPlaneID < 3 {
 		plane := uint8(1) << h.ColourPlaneID
 

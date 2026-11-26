@@ -538,6 +538,10 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 		return err
 	}
 
+	if h.RedundantPicCnt > 0 {
+		return nil
+	}
+
 	idr := nal.Type == NALSliceIDR
 
 	// Every colour plane of a picture coded with separate_colour_plane_flag

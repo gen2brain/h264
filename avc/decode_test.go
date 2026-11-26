@@ -730,3 +730,227 @@ func TestSeedAgainstFFmpeg(t *testing.T) {
 
 	t.Logf("wrote %d digests", len(lines))
 }
+
+type rbspBits struct {
+	b   []byte
+	pos int
+}
+
+func (r *rbspBits) bit() uint32 {
+	v := uint32(r.b[r.pos/8]>>(7-r.pos%8)) & 1
+	r.pos++
+
+	return v
+}
+
+func (r *rbspBits) bits(n int) {
+	r.pos += n
+}
+
+func (r *rbspBits) ue() uint32 {
+	zeros := 0
+	for r.bit() == 0 {
+		zeros++
+	}
+
+	var v uint32
+	for range zeros {
+		v = v<<1 | r.bit()
+	}
+
+	return v + 1<<zeros - 1
+}
+
+func rbspEnd(b []byte) int {
+	for i := len(b)*8 - 1; i >= 0; i-- {
+		if b[i/8]>>(7-i%8)&1 != 0 {
+			return i
+		}
+	}
+
+	return 0
+}
+
+func spliceBits(b []byte, at int, insert []uint8, flip bool) []byte {
+	end := rbspEnd(b)
+
+	var out []uint8
+	for i := range end {
+		out = append(out, b[i/8]>>(7-i%8)&1)
+	}
+
+	if flip {
+		out[at] = 1
+	}
+
+	out = append(out[:at], append(append([]uint8{}, insert...), out[at:]...)...)
+	out = append(out, 1)
+
+	for len(out)%8 != 0 {
+		out = append(out, 0)
+	}
+
+	rbsp := make([]byte, len(out)/8)
+	for i, v := range out {
+		rbsp[i/8] |= v << (7 - i%8)
+	}
+
+	return rbsp
+}
+
+func escapeRBSP(rbsp []byte) []byte {
+	var out []byte
+
+	zeros := 0
+
+	for _, c := range rbsp {
+		if zeros >= 2 && c <= 3 {
+			out = append(out, 3)
+			zeros = 0
+		}
+
+		out = append(out, c)
+
+		if c == 0 {
+			zeros++
+		} else {
+			zeros = 0
+		}
+	}
+
+	return out
+}
+
+func redundantStream(t *testing.T, data []byte) []byte {
+	t.Helper()
+
+	var (
+		sps *SPS
+		out []byte
+	)
+
+	emit := func(n NALUnit, rbsp []byte) {
+		out = append(out, 0, 0, 0, 1, n.RefIDC<<5|byte(n.Type))
+		out = append(out, escapeRBSP(rbsp)...)
+	}
+
+	for _, n := range SplitAnnexB(data) {
+		switch n.Type {
+		case NALSPS:
+			s, err := ParseSPS(n.RBSP)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			sps = s
+
+			emit(n, n.RBSP)
+		case NALPPS:
+			r := &rbspBits{b: n.RBSP}
+			r.ue()
+			r.ue()
+			r.bits(2)
+
+			if r.ue() != 0 {
+				t.Fatal("slice groups")
+			}
+
+			r.ue()
+			r.ue()
+			r.bits(3)
+			r.ue()
+			r.ue()
+			r.ue()
+			r.bits(2)
+
+			emit(n, spliceBits(n.RBSP, r.pos, nil, true))
+		case NALSlice, NALSliceIDR:
+			if sps == nil || sps.PicOrderCntType != 2 || !sps.FrameMbsOnly || sps.SeparateColourPlane {
+				t.Fatal("the seed has to be progressive with POC type 2")
+			}
+
+			r := &rbspBits{b: n.RBSP}
+			r.ue()
+			r.ue()
+			r.ue()
+			r.bits(int(sps.Log2MaxFrameNumMinus4) + 4)
+
+			if n.Type == NALSliceIDR {
+				r.ue()
+			}
+
+			emit(n, spliceBits(n.RBSP, r.pos, []uint8{1}, false))
+			emit(n, spliceBits(n.RBSP, r.pos, []uint8{0, 1, 0}, false))
+		default:
+			emit(n, n.RBSP)
+		}
+	}
+
+	return out
+}
+
+func TestRedundantSlices(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "p_cavlc.264"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stream := redundantStream(t, data)
+
+	var (
+		sps    *SPS
+		pps    *PPS
+		counts [2]int
+	)
+
+	for _, n := range SplitAnnexB(stream) {
+		var err error
+
+		switch {
+		case n.Type == NALSPS:
+			sps, err = ParseSPS(n.RBSP)
+		case n.Type == NALPPS:
+			pps, err = ParsePPS(n.RBSP, sps)
+			if err == nil && !pps.RedundantPicCntPresent {
+				t.Fatal("the rewritten PPS does not signal redundant_pic_cnt")
+			}
+		case n.Type.IsVCL():
+			var h *SliceHeader
+
+			h, err = ParseSliceHeader(n.RBSP, n, sps, pps)
+			if err == nil && h.RedundantPicCnt < 2 {
+				counts[h.RedundantPicCnt]++
+			}
+		}
+
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if counts[0] == 0 || counts[0] != counts[1] {
+		t.Fatalf("%d primary and %d redundant slices", counts[0], counts[1])
+	}
+
+	want, _, err := decodeStreamWith(data, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, threads := range []int{1, 4} {
+		got, _, err := decodeStreamWith(stream, "", threads)
+		if err != nil {
+			t.Fatalf("%d threads: %v", threads, err)
+		}
+
+		if !bytes.Equal(got, want) {
+			t.Fatalf("%d threads: redundant slices changed the output at byte %d", threads, firstDiff(got, want))
+		}
+	}
+
+	if os.Getenv("SEED_UPDATE") != "" {
+		if err := os.WriteFile(filepath.Join("..", "mp4", "testdata", "redundant_cavlc.264"), stream, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
