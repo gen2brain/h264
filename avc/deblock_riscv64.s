@@ -701,3 +701,59 @@ rows16:
 	BNEZ X31, rows16
 
 	RET
+
+// func deblockLuma16ColRVV(pix *uint16, stride int, tc0 uint64, alpha, beta, maxVal int32)
+TEXT ·deblockLuma16ColRVV(SB), NOSPLIT, $0-36
+	MOV  pix+0(FP), X10
+	MOV  stride+8(FP), X11
+	MOV  tc0+16(FP), X12
+	MOVW alpha+24(FP), X13
+	MOVW beta+28(FP), X14
+	MOVW maxVal+32(FP), X30
+
+	SLLI $1, X11
+
+	ADD $-2, X10, X16
+	ADD $-4, X10, X17
+	ADD $-6, X10, X18
+	ADD $2, X10, X19
+	ADD $4, X10, X20
+
+	UNPACK
+
+	MOV $16, X31
+	MOV $0, X26
+
+cols16:
+	VSETVLI X31, E16, M1, TA, MA, X28
+
+	TCSPREAD
+
+	VLSE16V (X18), X11, V1
+	VLSE16V (X17), X11, V2
+	VLSE16V (X16), X11, V3
+	VLSE16V (X10), X11, V4
+	VLSE16V (X19), X11, V5
+	VLSE16V (X20), X11, V6
+
+	FILTER
+
+	VSSE16V V2, X11, (X17)
+	VSSE16V V3, X11, (X16)
+	VSSE16V V4, X11, (X10)
+	VSSE16V V5, X11, (X19)
+
+	MUL X28, X11, X29
+
+	ADD X29, X10
+	ADD X29, X16
+	ADD X29, X17
+	ADD X29, X18
+	ADD X29, X19
+	ADD X29, X20
+	ADD X28, X26
+
+	SUB  X28, X31
+	BNEZ X31, cols16
+
+	RET

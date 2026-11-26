@@ -9,6 +9,8 @@ var combineAvg16Asm func(dst *uint16, dstStride int, a, b *uint16, w, h int)
 
 var deblockLuma16RowAsm func(pix *uint16, stride int, tc0 uint64, alpha, beta, maxVal int32)
 
+var deblockLuma16ColAsm func(pix *uint16, stride int, tc0 uint64, alpha, beta, maxVal int32)
+
 // mcTapHAsm and mcTapVAsm are the six-tap half-sample filter of 8.4.2.2.1,
 // averaged with the integer sample at avg when that is not negative.
 var (
