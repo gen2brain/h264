@@ -812,10 +812,14 @@ func (d *Decoder) deblockMB(addr int32, sp *sliceParams) {
 
 	coded := codedMask(mb)
 
+	var st innerBS
+
+	d.innerStrengths(&st, addr, mb, coded, chroma)
+
 	d.deblockLeftEdge(addr, mb, lay, &n, sp, chroma)
-	d.deblockInner(addr, mb, lay, sp, coded, chroma, true)
+	d.deblockInner(addr, mb, lay, sp, &st, chroma, true)
 	d.deblockTopEdge(addr, mb, lay, &n, sp, chroma)
-	d.deblockInner(addr, mb, lay, sp, coded, chroma, false)
+	d.deblockInner(addr, mb, lay, sp, &st, chroma, false)
 }
 
 func (d *Decoder) deblockMBFrame(addr int32, sp *sliceParams) {
@@ -848,7 +852,11 @@ func (d *Decoder) deblockMBFrame(addr int32, sp *sliceParams) {
 		}
 	}
 
-	d.deblockInner(addr, mb, lay, sp, coded, chroma, true)
+	var st innerBS
+
+	d.innerStrengths(&st, addr, mb, coded, chroma)
+
+	d.deblockInner(addr, mb, lay, sp, &st, chroma, true)
 
 	if addr >= d.mbWidth && !d.deblockAcross(sp, addr, addr-d.mbWidth) {
 		var bs [4]int32
@@ -865,7 +873,7 @@ func (d *Decoder) deblockMBFrame(addr int32, sp *sliceParams) {
 		}
 	}
 
-	d.deblockInner(addr, mb, lay, sp, coded, chroma, false)
+	d.deblockInner(addr, mb, lay, sp, &st, chroma, false)
 }
 
 func (d *Decoder) edgeStrengths(bs *[4]int32, pAddr, qAddr int32, q *mbInfo, coded uint16, vertical bool) int32 {
@@ -1012,22 +1020,111 @@ func uniformMotion(mb *mbInfo) bool {
 	return false
 }
 
+type innerBS struct {
+	bs  [2][3][4]int32
+	any [2][3]bool
+}
+
+func (d *Decoder) innerStrengths(st *innerBS, addr int32, mb *mbInfo, coded uint16, chroma bool) {
+	*st = innerBS{}
+
+	for dir := range 2 {
+		shift := d.subWShift
+		if dir == 1 {
+			shift = d.subHShift
+		}
+
+		for e := range 3 {
+			edge := 4 * (e + 1)
+			if mb.trans8x8 && edge != 8 && !(chroma && edge&(4<<shift-1) == 0) {
+				continue
+			}
+
+			st.any[dir][e] = true
+		}
+	}
+
+	if mb.intra {
+		for dir := range 2 {
+			for e := range 3 {
+				if st.any[dir][e] {
+					st.bs[dir][e] = [4]int32{3, 3, 3, 3}
+				}
+			}
+		}
+
+		return
+	}
+
+	mv, mh := d.motionEdges(mb)
+
+	limit := int32(4)
+	if d.fieldPic || mb.field {
+		limit = 2
+	}
+
+	for e := range 3 {
+		vm := coded>>e | coded>>(e+1)
+		hm := (coded>>(4*e) | coded>>(4*e+4)) & 15
+
+		for dir, masked := range [2]uint16{vm & 0x1111, hm} {
+			if !st.any[dir][e] {
+				continue
+			}
+
+			motion := mv
+			if dir == 1 {
+				motion = mh
+			}
+
+			if masked == 0 && motion>>e&1 == 0 {
+				st.any[dir][e] = false
+
+				continue
+			}
+
+			bs := &st.bs[dir][e]
+
+			var any int32
+
+			for g := range 4 {
+				bit := uint(4 * g)
+				if dir == 1 {
+					bit = uint(g)
+				}
+
+				switch {
+				case masked>>bit&1 != 0:
+					bs[g] = 2
+				case motion>>e&1 == 0:
+				default:
+					pRow, pCol, qRow, qCol := g, e, g, e+1
+					if dir == 1 {
+						pRow, pCol, qRow, qCol = e, g, e+1, g
+					}
+
+					bs[g] = motionStrength(d.mvAt(addr, blk4x4Idx[pRow][pCol]), d.mvAt(addr, blk4x4Idx[qRow][qCol]), limit)
+				}
+
+				any |= bs[g]
+			}
+
+			st.any[dir][e] = any != 0
+		}
+	}
+}
+
 // deblockInner filters the internal edges of 8.7.1.
-func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, sp *sliceParams, coded uint16,
+func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, sp *sliceParams, st *innerBS,
 	chroma, vertical bool,
 ) {
-	motion := uint8(7)
-	if !mb.intra {
-		v, h := d.motionEdges(mb)
+	dir := 0
+	if !vertical {
+		dir = 1
+	}
 
-		motion = h
-		if vertical {
-			motion = v
-		}
-
-		if coded == 0 && motion == 0 {
-			return
-		}
+	if !st.any[dir][0] && !st.any[dir][1] && !st.any[dir][2] {
+		return
 	}
 
 	p := lay.pic
@@ -1049,58 +1146,26 @@ func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, sp *slicePa
 		shift = d.subHShift
 	}
 
-	limit := int32(4)
-	if d.fieldPic || mb.field {
-		limit = 2
-	}
+	e := d.innerParams(addr, sp)
 
-	for edge := 4; edge <= 12; edge += 4 {
-		luma := !mb.trans8x8 || edge == 8
-		chromaEdge := chroma && edge&(4<<shift-1) == 0
-
-		if !luma && !chromaEdge {
+	for k := range 3 {
+		if !st.any[dir][k] {
 			continue
 		}
 
-		var bs [4]int32
+		edge := 4 * (k + 1)
+		bs := &st.bs[dir][k]
 
-		var any int32
-
-		for g := range 4 {
-			pRow, pCol, qRow, qCol := g, edge/4-1, g, edge/4
-			if !vertical {
-				pRow, pCol, qRow, qCol = edge/4-1, g, edge/4, g
-			}
-
-			switch {
-			case mb.intra:
-				bs[g] = 3
-			case coded>>(pRow*4+pCol)&1|coded>>(qRow*4+qCol)&1 != 0:
-				bs[g] = 2
-			case motion&(1<<(edge/4-1)) == 0:
-			default:
-				bs[g] = motionStrength(d.mvAt(addr, blk4x4Idx[pRow][pCol]), d.mvAt(addr, blk4x4Idx[qRow][qCol]), limit)
-			}
-
-			any |= bs[g]
-		}
-
-		if any == 0 {
-			continue
-		}
-
-		e := d.innerParams(addr, sp)
-
-		if luma {
+		if !mb.trans8x8 || edge == 8 {
 			o := base + edge
 			if !vertical {
 				o = base + edge*p.StrideY
 			}
 
-			filterLumaEdge(p.Y, o, lp, lline, &bs, &e[0])
+			filterLumaEdge(p.Y, o, lp, lline, bs, &e[0])
 		}
 
-		if !chromaEdge {
+		if !chroma || edge&(4<<shift-1) != 0 {
 			continue
 		}
 
@@ -1109,14 +1174,8 @@ func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, sp *slicePa
 			co = cbase + (edge>>shift)*p.StrideC
 		}
 
-		for comp := range 2 {
-			plane := p.Cb
-			if comp == 1 {
-				plane = p.Cr
-			}
-
-			d.filterChromaMbEdge(plane, co, cp, cline, &bs, &e[comp], vertical)
-		}
+		d.filterChromaMbEdge(p.Cb, co, cp, cline, bs, &e[0], vertical)
+		d.filterChromaMbEdge(p.Cr, co, cp, cline, bs, &e[1], vertical)
 	}
 }
 
