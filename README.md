@@ -2,14 +2,14 @@
 [![Status](https://github.com/gen2brain/h264/actions/workflows/test.yml/badge.svg)](https://github.com/gen2brain/h264/actions)
 [![Go Reference](https://pkg.go.dev/badge/github.com/gen2brain/h264.svg)](https://pkg.go.dev/github.com/gen2brain/h264)
 
-[H.264/AVC](https://en.wikipedia.org/wiki/Advanced_Video_Coding) video decoder in pure Go.
+[H.264/AVC](https://en.wikipedia.org/wiki/Advanced_Video_Coding) video decoder in pure Go, with an MP4 demuxer. No CGo, no dependencies.
 
-No CGo, no dependencies.
+### Usage
 
-### Decoding
+Decode a raw H.264 stream:
 
 ```go
-d := avc.Decoder{}
+var d avc.Decoder
 
 for _, nal := range avc.SplitAnnexB(data) {
     pics, err := d.DecodeNAL(nal)
@@ -17,22 +17,30 @@ for _, nal := range avc.SplitAnnexB(data) {
 }
 ```
 
-`SplitAVCC` handles the length-prefixed framing used inside MP4 and MKV. Pictures come back in
-display order.
+Decode the video track of an MP4 file:
+
+```go
+f, err := mp4.Open(r, size)
+v, err := mp4.NewVideo(f.Video())
+
+for {
+    pic, pts, err := v.Next()
+    ...
+}
+```
+
+Pictures come back in display order.
 
 ### Supported
 
-Monochrome, 4:2:0, 4:2:2 and 4:4:4 at 8 to 14 bits, including separately coded colour planes.
-Baseline through High 4:4:4 Predictive, CAVLC and CABAC, I/P/B slices, all partition shapes,
-spatial and temporal direct, weighted and implicit bi-prediction, long-term references, MMCO, all
-three POC types, 8x8 transform, scaling lists, PCM, constrained intra, multiple slices,
-deblocking, PAFF and MBAFF.
+- Constrained Baseline, Main and High profiles up to High 4:4:4 Predictive, without lossless coding
+- CAVLC and CABAC, I, P and B slices
+- 4:0:0, 4:2:0, 4:2:2 and 4:4:4, 8 to 14 bits
+- Interlaced video, PAFF and MBAFF
+- Progressive and fragmented MP4
 
 ### License
 
-MIT, in [LICENSE](LICENSE). The decoder is a port of the pure-Rust
-[rust_h264](https://github.com/roticv/rust_h264) decoder and carries its notice.
+MIT, see [LICENSE](LICENSE). The decoder is a port of [rust_h264](https://github.com/roticv/rust_h264).
 
-This project is an implementation of a decoder. It gives you no special rights on the H.264
-patents. H.264 is covered by patents held by a pool and by unpooled holders; if you distribute
-or use this software you may need a licence from them.
+This is an implementation of a decoder and gives you no rights to the H.264 patents. Distributing or using it may require a licence from the patent holders.
