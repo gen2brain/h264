@@ -8,10 +8,6 @@
 #define wO1    12
 #define wLogWD 16
 
-// SAMPLES weights the eight predictions at (SI) and (DX) into the low eight
-// bytes of X2. Interleaving the two as sixteen-bit pairs turns
-// a*w0 + b*w1 into one VPMADDWD, whose thirty-two bit lanes cannot overflow
-// the way sixteen-bit ones would.
 #define SAMPLES                  \
 	VPMOVZXBW  (SI), X0      \
 	VPMOVZXBW  (DX), X1      \
@@ -29,11 +25,6 @@
 	VPACKUSWB  X2, X2, X2
 
 // func combineWeight8AVX2(dst *uint8, dstStride int, a, b *uint8, w, h int, wt *biWeight)
-//
-// The bi-prediction of 8.4.2.3 where the weights are not equal, which is
-// (a*w0 + b*w1 + 1<<logWD) >> (logWD+1), offset and clipped. The two
-// predictions are packed w apart, so eight samples cover four rows at w two
-// and two at w four. w is 2, 4, 8 or 16 and the samples are eight bit.
 TEXT ·combineWeight8AVX2(SB), NOSPLIT, $0-56
 	MOVQ dst+0(FP), DI
 	MOVQ dstStride+8(FP), R10

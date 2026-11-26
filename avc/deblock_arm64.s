@@ -71,9 +71,6 @@
 	VBSL V3.B16, V21.B16, V9.B16 
 
 // func deblockLumaRowNEON(pix *uint8, stride int, tc0 uint64, alpha, beta int32)
-//
-// The bS below four filter of 8.7.2.3 over the sixteen samples of one edge
-// between rows, eight at a time.
 TEXT ·deblockLumaRowNEON(SB), NOSPLIT, $0-32
 	MOVD pix+0(FP), R0
 	MOVD stride+8(FP), R1
@@ -81,11 +78,11 @@ TEXT ·deblockLumaRowNEON(SB), NOSPLIT, $0-32
 	MOVW alpha+24(FP), R3
 	MOVW beta+28(FP), R4
 
-	SUB R1, R0, R8       // p0
-	SUB R1, R8, R9       // p1
-	SUB R1, R9, R10      // p2
-	ADD R1, R0, R11      // q1
-	ADD R1, R11, R12     // q2
+	SUB R1, R0, R8
+	SUB R1, R8, R9
+	SUB R1, R9, R10
+	ADD R1, R0, R11
+	ADD R1, R11, R12
 
 	VDUP R3, V6.H8
 	VDUP R4, V7.H8
@@ -153,9 +150,6 @@ half:
 	RET
 
 // func deblockLumaColNEON(pix *uint8, stride int, tc0 uint64, alpha, beta int32)
-//
-// The same filter over an edge between columns, eight lines at a time, with
-// the samples of a line transposed in and the four that change back out.
 TEXT ·deblockLumaColNEON(SB), NOSPLIT, $0-32
 	MOVD pix+0(FP), R0
 	MOVD stride+8(FP), R1
@@ -353,8 +347,6 @@ GLOBL chromaT<>(SB), RODATA|NOPTR, $16
 	VMOV  V13.B16, V2.B16
 
 // func deblockChromaRowNEON(pix *uint8, stride int, tc uint64, alpha, beta int32)
-//
-// 8.7.2.3 for chroma over the eight samples of one edge between rows.
 TEXT ·deblockChromaRowNEON(SB), NOSPLIT, $0-32
 	MOVD pix+0(FP), R0
 	MOVD stride+8(FP), R1
@@ -388,9 +380,6 @@ TEXT ·deblockChromaRowNEON(SB), NOSPLIT, $0-32
 	RET
 
 // func deblockChromaColNEON(pix *uint8, stride int, tc uint64, alpha, beta int32)
-//
-// The same over an edge between columns, where the four samples of a line lie
-// along a row.
 TEXT ·deblockChromaColNEON(SB), NOSPLIT, $0-32
 	MOVD pix+0(FP), R0
 	MOVD stride+8(FP), R1
@@ -585,8 +574,6 @@ TEXT ·deblockChromaColNEON(SB), NOSPLIT, $0-32
 	VDUP R5, V18.H8
 
 // func deblockLumaRowStrongNEON(pix *uint8, stride int, alpha, beta int32)
-//
-// The bS four filter of 8.7.2.3 over one edge between rows, eight at a time.
 TEXT ·deblockLumaRowStrongNEON(SB), NOSPLIT, $0-24
 	MOVD pix+0(FP), R0
 	MOVD stride+8(FP), R1
@@ -654,9 +641,6 @@ shalf:
 	RET
 
 // func deblockLumaColStrongNEON(pix *uint8, stride int, alpha, beta int32)
-//
-// The same over an edge between columns, with the eight samples of a line
-// transposed in and back out.
 TEXT ·deblockLumaColStrongNEON(SB), NOSPLIT, $0-24
 	MOVD pix+0(FP), R0
 	MOVD stride+8(FP), R1

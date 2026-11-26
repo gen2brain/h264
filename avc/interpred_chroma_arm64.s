@@ -8,10 +8,6 @@
 #define UQRSHRN3_8B(Vd, Vn)   WORD $(0x2f0d9c00 | ((Vn) << 5) | (Vd))
 
 // func mcChroma8NEON(dst *uint8, dstStride int, src *uint8, srcStride, w, h, fx, fy int)
-//
-// The bilinear eighth-sample filter of 8.4.2.2.2 where neither fraction is
-// zero. The four weights sum to 64, so 255*64 is the most a lane reaches and
-// the sixteen bit accumulator of UMLAL holds it. w is 2, 4 or 8.
 TEXT ·mcChroma8NEON(SB), NOSPLIT, $0-64
 	MOVD dst+0(FP), R0
 	MOVD dstStride+8(FP), R1
@@ -121,9 +117,6 @@ c8row:
 	RET
 
 // func mcLinear8NEON(dst *uint8, dstStride int, src *uint8, srcStride, step, w, h, f int)
-//
-// The eighth-sample filter of 8.4.2.2.2 where one fraction is zero, step
-// selecting the axis. w is 2, 4 or 8.
 TEXT ·mcLinear8NEON(SB), NOSPLIT, $0-64
 	MOVD dst+0(FP), R0
 	MOVD dstStride+8(FP), R1

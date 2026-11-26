@@ -15,10 +15,6 @@
 #define tGT1 1288
 #define tLEVELNEXT 1304
 
-// DECISION is 9.3.3.2.1 for the context in AX, leaving the bin in R14. BX is
-// codIRange, DX is codIOffset, R8 the reservoir, R9 the bits left in it and
-// R10 the table base. Which of the two intervals the offset lands in decides
-// nothing by branching: the borrow out of the subtraction is the bin.
 #define DECISION()                            \
 	MOVBLZX (DI)(AX*1), R14               \
 	MOVQ    AX, R15                       \
@@ -57,10 +53,6 @@
 	SHLQ    CX, R8
 
 // func significanceAMD64(c *cabac, sig *[64]uint8, sigBase, lastBase int, sigTab, lastTab *[63]uint8, maxCoeff int) int
-//
-// The significant_coeff_flag and last_significant_coeff_flag loop of 9.3.2.3.
-// The reservoir holds the stream ahead of the decoder, so renormalising takes
-// its bits from a register rather than one at a time from the slice.
 TEXT ·significanceAMD64(SB), NOSPLIT, $16-64
 	MOVQ c+0(FP), DI
 	MOVQ sig+8(FP), SI

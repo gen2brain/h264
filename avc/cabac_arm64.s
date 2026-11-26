@@ -15,8 +15,6 @@
 #define tGT1 1288
 #define tLEVELNEXT 1304
 
-// DECISION is 9.3.3.2.1 for the context in R12, leaving the bin in R14. R4 is
-// codIRange, R5 is codIOffset, R6 the reservoir and R7 the bits left in it.
 #define DECISION(LPS, REN)             \
 	ADD   R12, R0, R12             \
 	MOVBU (R12), R14               \
@@ -54,10 +52,6 @@ REN:                                   \
 	LSL   R13, R6, R6
 
 // func significanceARM64(c *cabac, sig *[64]uint8, sigBase, lastBase int, sigTab, lastTab *[63]uint8, maxCoeff int) int
-//
-// The significant_coeff_flag and last_significant_coeff_flag loop of 9.3.2.3.
-// The reservoir holds the stream ahead of the decoder, so renormalising takes
-// its bits from a register rather than one at a time from the slice.
 TEXT ·significanceARM64(SB), NOSPLIT, $0-64
 	MOVD c+0(FP), R0
 	MOVD sig+8(FP), R1

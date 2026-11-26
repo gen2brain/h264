@@ -1,6 +1,5 @@
 package avc
 
-// bReader is the entropy-coder-specific half of 7.3.5.1 and 7.3.5.2.
 type bReader struct {
 	refIdx func(x, y, curBlk, numRef, list int) int8
 	mvd    func(x, y, w, h, curBlk, list int) [2]int16
@@ -137,7 +136,6 @@ func (d *Decoder) decodeBSubPred(addr int32, mb *mbInfo, n *neighbors, h *SliceH
 		refIdx[i] = [2]int8{-1, -1}
 	}
 
-	// A direct sub-block's reference index is derived.
 	for i := range 4 {
 		if bSubMode[mb.subTypes[i]] != predDirect {
 			continue
@@ -227,7 +225,6 @@ func (d *Decoder) decodeBSubPred(addr int32, mb *mbInfo, n *neighbors, h *SliceH
 	return nil
 }
 
-// noSmallPartsB is noSubMbPartSizeLessThan8x8Flag for a B macroblock.
 func (d *Decoder) noSmallPartsB(mb *mbInfo) bool {
 	if mb.typ == mbTypeBDirect {
 		return d.direct8x8

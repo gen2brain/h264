@@ -2,10 +2,6 @@
 
 #include "textflag.h"
 
-// SPREAD broadcasts the pair of eighth-sample weights lo and hi as bytes, so
-// that VPMADDUBSW multiplies each sample pair by them and sums into a word.
-// The four weights of 8.4.2.2.2 sum to 64, so 255*64 is the most a lane can
-// reach and the signed sixteen bit accumulator cannot overflow.
 #define SPREAD(lo, hi, dst) \
 	SHLQ       $8, hi     \
 	ORQ        hi, lo     \
@@ -13,9 +9,6 @@
 	VPBROADCASTW X0, dst
 
 // func mcChroma8AVX2(dst *uint8, dstStride int, src *uint8, srcStride, w, h, fx, fy int)
-//
-// The bilinear eighth-sample filter of 8.4.2.2.2 where neither fraction is
-// zero. w is 2, 4 or 8.
 TEXT ·mcChroma8AVX2(SB), NOSPLIT, $0-64
 	MOVQ dst+0(FP), DI
 	MOVQ dstStride+8(FP), R10
@@ -31,7 +24,6 @@ TEXT ·mcChroma8AVX2(SB), NOSPLIT, $0-64
 	MOVQ $8, DX
 	SUBQ BX, DX
 
-	// The row weights are (8-fx)(8-fy), fx(8-fy) and (8-fx)fy, fx*fy.
 	MOVQ CX, R12
 	IMULQ DX, R12
 	MOVQ AX, R13
@@ -131,9 +123,6 @@ reload:
 	JMP c2
 
 // func mcLinear8AVX2(dst *uint8, dstStride int, src *uint8, srcStride, step, w, h, f int)
-//
-// The eighth-sample filter of 8.4.2.2.2 where one fraction is zero, step
-// selecting the axis. w is 2, 4 or 8.
 TEXT ·mcLinear8AVX2(SB), NOSPLIT, $0-64
 	MOVQ dst+0(FP), DI
 	MOVQ dstStride+8(FP), R10

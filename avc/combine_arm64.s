@@ -5,11 +5,6 @@
 #define URHADD16B(Vd, Vn, Vm) WORD $(0x6e201400 | ((Vm) << 16) | ((Vn) << 5) | (Vd))
 
 // func combineAvg8NEON(dst *uint8, dstStride int, a, b *uint8, w, h int)
-//
-// The bi-prediction of 8.4.2.3 where the weights are equal and the offsets
-// zero, which is (a+b+1)>>1 and so exactly URHADD. The two predictions are
-// packed w apart, so one sixteen byte average covers four rows at w four and
-// two at w eight. w is 2, 4, 8 or 16 and h is even.
 TEXT ·combineAvg8NEON(SB), NOSPLIT, $0-48
 	MOVD dst+0(FP), R0
 	MOVD dstStride+8(FP), R1

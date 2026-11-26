@@ -1,12 +1,9 @@
 package avc
 
-// mbPoint is a macroblock's column and row, tabulated for the whole picture so
-// that addressing one costs no division.
 type mbPoint struct {
 	col, row int32
 }
 
-// mbLayout is where a macroblock's samples sit.
 type mbLayout struct {
 	pic  *Picture
 	x, y int
@@ -55,12 +52,10 @@ func (d *Decoder) layoutField(addr int32, field bool) mbLayout {
 	return mbLayout{pic: d.cur, x: col * 16, y: row*32 + parity*16}
 }
 
-// chromaOrigin is the macroblock's top-left chroma sample.
 func (d *Decoder) chromaOrigin(l mbLayout) (int, int) {
 	return l.x >> d.subWShift, l.y >> d.subHShift
 }
 
-// intraAvailable is the sample availability of 8.3.1.2.
 func (d *Decoder) intraAvailable(n *neighbors, xN, yN, curBlk, maxW, maxH int) bool {
 	a, xW, yW := d.loc(n, xN, yN, maxW, maxH)
 
@@ -91,10 +86,6 @@ func (d *Decoder) mbIntraAvailable(a int32) bool {
 	return a != mbUnavailable && (!d.constrainedIntra || d.mbs[a].intra)
 }
 
-// leftIntra is the availability of 8.3.1.2 for the left column, one bit per
-// row of h. constrained_intra_pred can leave a macroblock pair with one intra
-// macroblock and one inter, and Table 6-4 then draws the rows of the left
-// column from both of them.
 func (d *Decoder) leftIntra(n *neighbors, h int) uint32 {
 	full := uint32(1)<<h - 1
 
@@ -124,8 +115,6 @@ func (d *Decoder) leftIntra(n *neighbors, h int) uint32 {
 		return 0
 	}
 
-	// A frame macroblock takes alternate rows from the pair beside it, a
-	// field macroblock one half of it.
 	var bits uint32
 
 	for y := range h {
@@ -263,12 +252,9 @@ func (d *Decoder) chromaRun(n *neighbors, xN, yN, count, comp, w, h int, vertica
 	}
 }
 
-// lumaRefs is the reference sample derivation of 8.3.1.2 and 8.3.2.2.
 func (d *Decoder) lumaRefs(n *neighbors, bx, by, blk, size int, left uint32) refSamples {
 	var r refSamples
 
-	// Every row of the block's left edge has to be available, and under
-	// constrained_intra_pred an MBAFF pair can supply only some of them.
 	r.haveLeft = d.lumaIntraAvailable(n, bx-1, by, blk)
 	if bx == 0 {
 		r.haveLeft = left>>by&(1<<size-1) == 1<<size-1
@@ -328,7 +314,6 @@ func reconstruct[P pixel](d *Decoder, n *neighbors, addr int32, lay mbLayout, mb
 
 		l, qp, maxVal := lay, qpY+d.bdOffsetY, d.maxY
 
-		// 8.3.4.5 predicts Cb and Cr with the luma process.
 		if comp > 0 {
 			d.cur = cur.plane(comp)
 			l, qp, maxVal = d.layout(addr), d.planeQP(qpY, comp), d.maxC
@@ -351,7 +336,6 @@ func reconstruct[P pixel](d *Decoder, n *neighbors, addr int32, lay mbLayout, mb
 	}
 }
 
-// planeQP is QP'C of 8.5.8 for the Cb and Cr planes of a 4:4:4 macroblock.
 func (d *Decoder) planeQP(qpY int32, comp int) int32 {
 	offset := d.activePPS.ChromaQpIndexOffset
 	if comp == 2 {
@@ -475,7 +459,6 @@ func reconI16x16[P pixel](d *Decoder, n *neighbors, lay mbLayout, mb *mbInfo, re
 	}
 }
 
-// chromaDCTransform is 8.5.11, whose 4:2:2 form quantises the DC at QP'c + 3.
 func (d *Decoder) chromaDCTransform(dc []int32, list int, qpC int32) {
 	if d.chromaArrayType == 2 {
 		qp := qpC + 3
@@ -513,8 +496,6 @@ func reconChroma[P pixel](d *Decoder, n *neighbors, lay mbLayout, mb *mbInfo, re
 
 		var r refSamples
 
-		// A neighbour that exists is read; whether 8.3.4 may predict from it
-		// is the separate question constrained_intra_pred asks.
 		if n.b != mbUnavailable {
 			d.chromaRun(n, 0, -1, w, comp, w, h, false, r.top[:])
 		}
@@ -612,7 +593,6 @@ func (d *Decoder) predictLuma(r *refPic, dst []uint8, off, stride, x, y, w, h in
 		sx, sy, fx, fy, w, h, d.maxY)
 }
 
-// predictLuma444 interpolates one chroma plane of a 4:4:4 picture by 8.4.2.2.1.
 func (d *Decoder) predictLuma444(r *refPic, dst []uint8, stride, x, y, w, h int, mv [2]int16, comp int) {
 	ref := r.pic
 	if ref == nil {
@@ -655,8 +635,6 @@ func (d *Decoder) predictLumaWide(r *refPic, dst []uint16, off, stride, x, y, w,
 	predLumaWide(&d.mc, dst, off, stride, ref.Y16, ref.StrideY, ref.Width, ref.Height, sx, sy, int(mv[0]&3), int(mv[1]&3), w, h, d.maxY)
 }
 
-// chromaGeom fills in where a partition reads from in a chroma plane, which
-// both planes share and so is derived once per partition.
 func (d *Decoder) chromaGeom(p *mcPart, r *refPic, cx, cy, w, h int, mv [2]int16) {
 	ref := r.pic
 
@@ -665,8 +643,6 @@ func (d *Decoder) chromaGeom(p *mcPart, r *refPic, cx, cy, w, h int, mv [2]int16
 		mvy += d.chromaFieldOffset(r)
 	}
 
-	// 8.4.1.4 leaves the vector in luma units, so a vertically unsubsampled
-	// chroma plane reads it at quarter-sample precision, not eighth.
 	p.refStride, p.picW, p.picH = ref.StrideC, ref.WidthC, ref.HeightC
 	p.x = cx + int(mv[0]>>3)
 	p.y = cy + int(mvy>>d.mvShiftC)
@@ -713,7 +689,6 @@ func (d *Decoder) predictChromaWide(r *refPic, dst []uint16, off, stride int, p 
 	predChromaWide(&d.mc, dst, off, stride, p)
 }
 
-// chromaFieldOffset is 8.4.1.4.
 func (d *Decoder) chromaFieldOffset(r *refPic) int16 {
 	parity := d.bottom
 
@@ -813,8 +788,6 @@ func (d *Decoder) motionCompensate8(r *refPic, x, y, w, h int, mv [2]int16, refI
 	}
 }
 
-// motionCompensate444 is 8.4.2.2 for ChromaArrayType 3, where each chroma plane
-// is interpolated by the luma process of 8.4.2.2.1 at the luma vector.
 func (d *Decoder) motionCompensate444(r *refPic, cur *Picture, px, py, x, y, w, h int,
 	mv [2]int16, wt *predWeight,
 ) {
@@ -968,7 +941,6 @@ func (d *Decoder) copyPart(r *refPic, x, y, w, h int, mv [2]int16) bool {
 	return true
 }
 
-// identityWeight reports a weight that 8.4.2.3.2 leaves every sample unchanged.
 func identityWeight(weight, offset int32, denom uint32) bool {
 	return offset == 0 && weight == 1<<denom
 }

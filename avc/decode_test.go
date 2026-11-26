@@ -98,7 +98,6 @@ func TestPlanarYUV16(t *testing.T) {
 	}
 }
 
-// rawPixFmt names the FFmpeg rawvideo format that planarYUV writes.
 func rawPixFmt(p *Picture) string {
 	name := [4]string{"gray", "yuv420p", "yuv422p", "yuv444p"}[p.ChromaFormat]
 
@@ -109,14 +108,9 @@ func rawPixFmt(p *Picture) string {
 	return name
 }
 
-// planarAs writes the picture in the layout a conformance manifest declares.
-// A monochrome vector is reconstructed into 4:2:0 with neutral chroma, which
-// is what the reference file holds.
 func planarAs(p *Picture, format string) []byte {
 	out := planarYUV(p)
 
-	// A 4:4:4 vector carrying RGB codes it as GBR, and the reference file holds
-	// those same three planes in the order red, green, blue.
 	if strings.HasPrefix(format, "gbrp") && p.WidthC != 0 {
 		n := len(out) / 3
 
@@ -213,8 +207,6 @@ func decodeNALsReleasing(nals []NALUnit, format string, threads int, release boo
 	return out, pixFmt, nil
 }
 
-// ffmpegYUV is the reference reconstruction, with the loop filter left on or
-// off to match what this decoder has implemented.
 func ffmpegYUV(t *testing.T, path, pixFmt string, deblock bool) []byte {
 	t.Helper()
 
@@ -225,17 +217,12 @@ func ffmpegYUV(t *testing.T, path, pixFmt string, deblock bool) []byte {
 
 	args = append(args, "-i", path)
 
-	// FFmpeg reconstructs a monochrome stream into 4:2:0 with neutral chroma,
-	// and asking swscale for gray rescales the luma to full range. Taking the
-	// plane leaves the samples alone.
 	if strings.HasPrefix(pixFmt, "gray") {
 		args = append(args, "-vf", "extractplanes=y")
 	}
 
 	args = append(args, "-f", "rawvideo")
 
-	// Naming a YUV format for a stream FFmpeg reconstructs as GBR asks it to
-	// convert. Its native layout is the coded one either way.
 	if !strings.HasPrefix(pixFmt, "yuv444") {
 		args = append(args, "-pix_fmt", pixFmt)
 	}
@@ -297,8 +284,6 @@ func TestDecodeIntraCAVLC(t *testing.T) {
 
 			continue
 		case err != nil:
-			// The fuzz regressions this corpus ships are malformed by
-			// construction; refusing them is the correct outcome.
 			if !strings.HasPrefix(filepath.Base(path), "decode_annex_b_") {
 				broken++
 
@@ -362,10 +347,6 @@ func TestDecodeIntraCAVLC(t *testing.T) {
 	}
 }
 
-// knownWrong holds the streams that decode without erroring and do not match
-// FFmpeg's reconstruction. All three reproduce the ITU reference MD5 exactly,
-// which TestConformance checks and which is the stronger oracle;
-// docs/STATUS.md says what is understood about them.
 var knownWrong = map[string]bool{
 	"CVSE2_Sony_B.jsv":     true,
 	"CVSE3_Sony_H.jsv":     true,
@@ -545,8 +526,6 @@ func seedStreams(t *testing.T) []string {
 	return files
 }
 
-// seedDigests reads the recorded outputs, so the corpus is a gate even where
-// FFmpeg is not installed.
 func seedDigests(t *testing.T) map[string]string {
 	t.Helper()
 
@@ -566,8 +545,6 @@ func seedDigests(t *testing.T) map[string]string {
 	return want
 }
 
-// TestSeedCorpus decodes every stream in testdata and checks it against the
-// recorded digest. A stream named refuse_* is there to prove the refusal.
 func TestSeedCorpus(t *testing.T) {
 	want := seedDigests(t)
 
@@ -804,9 +781,6 @@ func decodePastErrors(nals []NALUnit, threads int, release bool) []byte {
 	return out
 }
 
-// TestNeighborCache checks that a neighbour served from the cache is the one
-// 6.4.11.4 would have derived, over every seed and every location a macroblock
-// asks about.
 func TestSeedAgainstFFmpeg(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg not on PATH")

@@ -12,7 +12,6 @@ func clampCoord(v, n int) int {
 	return v
 }
 
-// mcInterior reports a block that reads only samples inside the picture.
 func mcInterior(x, y, w, h, picW, picH int) bool {
 	return x >= 0 && y >= 0 && x+w <= picW && y+h <= picH
 }
@@ -21,8 +20,6 @@ func tap6(a, b, c, d, e, f int32) int32 {
 	return a - 5*b + 20*c + 20*d - 5*e + f
 }
 
-// mcScratch is the padded block and the two-dimensional intermediate of
-// 8.4.2.2.1. The decoder owns it so that neither escapes into a kernel call.
 type mcScratch struct {
 	pad     [21 * 21]uint8
 	cpad    [17 * 17]uint8
@@ -34,7 +31,6 @@ type mcScratch struct {
 	inter32 [21 * 16]int32
 }
 
-// emulate is the sample repetition of 8.4.2.2.1.
 func emulate[P pixel](dst []P, dstStride int, src []P, srcStride, picW, picH, x, y, w, h int) {
 	for j := range h {
 		o := j * dstStride
@@ -47,7 +43,6 @@ func emulate[P pixel](dst []P, dstStride int, src []P, srcStride, picW, picH, x,
 	}
 }
 
-// predLuma is 8.4.2.2.1.
 func predLuma(sc *mcScratch, dst []uint8, off, stride int, ref []uint8, refStride, picW, picH,
 	x, y, fx, fy, w, h int, maxVal int32,
 ) {
@@ -98,8 +93,6 @@ func predLuma(sc *mcScratch, dst []uint8, off, stride int, ref []uint8, refStrid
 		mcTapV(dst, off, stride, src, srcOff, srcStride, w, h, avgPos(fy), maxVal)
 	case fx == 2 || fy == 2:
 		if mcTapHVAsm != nil && maxVal == 255 {
-			// The four positions beside the centre average it with a half
-			// sample the one dimensional kernels already produce.
 			var part *uint8
 
 			switch {
@@ -220,7 +213,6 @@ func mcCopy[P pixel](dst []P, off, stride int, src []P, srcOff, srcStride, w, h 
 	}
 }
 
-// mcTapH and mcTapV are the six-tap half-sample filter of 8.4.2.2.1.
 func mcTapH(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h, avg int,
 	maxVal int32,
 ) {
@@ -270,7 +262,6 @@ func mcTapV(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h, 
 	}
 }
 
-// mcDiag is the diagonal quarter-sample positions of 8.4.2.2.1.
 func mcDiag(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h, fx, fy int,
 	maxVal int32,
 ) {
@@ -300,7 +291,6 @@ func mcDiag(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h, 
 	}
 }
 
-// mcTapHV is the centre position of 8.4.2.2.1.
 func mcTapHV(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, w, h, fx, fy int,
 	maxVal int32,
 ) {
@@ -428,9 +418,6 @@ func mcTapHVWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride,
 	}
 }
 
-// mcPart is everything 8.4.2.2 needs about the source. It is passed by pointer
-// because the argument list otherwise runs past the registers Go has for it,
-// and these are the two most called functions in the decoder.
 type mcPart struct {
 	src        []uint8
 	refStride  int
@@ -449,7 +436,6 @@ type mcPart16 struct {
 	w, h       int
 }
 
-// predChroma is 8.4.2.2.2.
 func predChroma(sc *mcScratch, dst []uint8, off, stride int, p *mcPart) {
 	ref, refStride, picW, picH := p.src, p.refStride, p.picW, p.picH
 	x, y, fx, fy, w, h := p.x, p.y, p.fx, p.fy, p.w, p.h
@@ -562,7 +548,6 @@ func predChromaWide(sc *mcScratch, dst []uint16, off, stride int, p *mcPart16) {
 	}
 }
 
-// mcLinear is 8.4.2.2.2 where one fraction is zero, step selecting the axis.
 func mcLinear(dst []uint8, off, stride int, src []uint8, srcOff, srcStride, step, w, h, f int) {
 	a0, a1 := int32(8-f), int32(f)
 
@@ -616,7 +601,6 @@ func mcChromaWide(dst []uint16, off, stride int, src []uint16, srcOff, srcStride
 	}
 }
 
-// applyWeight is the explicit weighted sample prediction of 8.4.2.3.2.
 func applyWeight[P pixel](dst []P, off, stride int, src []P, w, h int,
 	weight, offset int32, denom uint32, maxVal int32,
 ) {
@@ -637,7 +621,6 @@ func applyWeight[P pixel](dst []P, off, stride int, src []P, w, h int,
 	}
 }
 
-// combineAvg is combine where the weights are equal and the offsets zero.
 func combineAvg(dst []uint8, off, stride int, a, b []uint8, w, h int) {
 	for j := range h {
 		o := off + j*stride
@@ -670,14 +653,12 @@ func combineAvgWide(dst []uint16, stride int, a, b *[256]uint16, w, h int) {
 	}
 }
 
-// biWeight is the weighting 8.4.2.3 gives a bi-predicted partition.
 type biWeight struct {
 	w0, w1, o0, o1 int32
 	logWD          uint32
 	maxVal         int32
 }
 
-// combine is the bi-prediction of 8.4.2.3, over two packed predictions.
 func combine(dst []uint8, stride int, a, b *[256]uint8, w, h int, wt *biWeight) {
 	round := int32(1) << wt.logWD
 	offset := (wt.o0 + wt.o1 + 1) >> 1

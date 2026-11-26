@@ -319,7 +319,6 @@ func (h *SliceHeader) parsePredWeightTable(c *getBits, sps *SPS) {
 		h.ChromaLog2WeightDenom = c.ue()
 	}
 
-	// 8.4.2.3.2 scales the offsets by the bit depth.
 	shiftY := uint32(sps.BitDepthLumaMinus8)
 	shiftC := uint32(sps.BitDepthChromaMinus8)
 

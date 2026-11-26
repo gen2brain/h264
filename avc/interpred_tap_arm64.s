@@ -11,8 +11,6 @@
 #define SQRSHRUN10_2_8H(Vd, Vn) WORD $(0x6f168c00 | ((Vn) << 5) | (Vd))
 #define UQXTN8B(Vd, Vn)        WORD $(0x2e214800 | ((Vn) << 5) | (Vd))
 
-// TAP6S is TAP6 over four thirty-two bit lanes, for the second pass of the
-// centre position where the intermediates no longer fit in sixteen bits.
 #define TAP6S \
 	VADD V21.S4, V20.S4, V24.S4 \
 	VSHL $2, V24.S4, V24.S4     \
@@ -23,7 +21,6 @@
 	VADD V23.S4, V18.S4, V25.S4 \
 	VADD V25.S4, V24.S4, V24.S4
 
-// WIDEN sign extends the six intermediate rows in V0 to V5 into V18 to V23.
 #define WIDEN_LO \
 	SXTL4S(18, 0) \
 	SXTL4S(19, 1) \
@@ -40,8 +37,6 @@
 	SXTL2_4S(22, 4) \
 	SXTL2_4S(23, 5)
 
-// TAP6 leaves the six-tap sum of 8.4.2.2.1 in V6, from the widened rows V0 to
-// V5, using V7. a-5b+20c+20d-5e+f is (a+f) + 5*(4*(c+d) - (b+e)).
 #define TAP6 \
 	VADD V3.H8, V2.H8, V6.H8 \
 	VSHL $2, V6.H8, V6.H8    \
@@ -52,15 +47,11 @@
 	VADD V5.H8, V0.H8, V7.H8 \
 	VADD V7.H8, V6.H8, V6.H8
 
-// ROUND turns the six-tap sum in V6 into eight clipped samples, (v+16)>>5
-// saturated into the low half.
 #define ROUND \
 	VADD V16.H8, V6.H8, V6.H8 \
 	SSHR5_8H(6, 6)            \
 	SQXTUN8B(6, 6)
 
-// TAPS points R7 to R12 at the six taps of the row at R2, and R13 at the
-// integer sample the quarter-sample average of Table 8-12 uses.
 #define TAPS \
 	SUB  $2, R2, R7  \
 	SUB  $1, R2, R8  \
@@ -70,8 +61,6 @@
 	ADD  $3, R2, R12 \
 	ADD  R6, R2, R13
 
-// ROWS is TAPS with the taps a row apart rather than a sample apart, R21
-// holding the stride and R22 twice it.
 #define ROWS \
 	SUB  R22, R2, R7 \
 	SUB  R21, R2, R8 \
@@ -82,9 +71,6 @@
 	ADD  R24, R2, R13
 
 // func mcTapH8NEON(dst *uint8, dstStride int, src *uint8, srcStride, w, h, avg int)
-//
-// The horizontal six-tap of 8.4.2.2.1 over a w by h block, averaged with the
-// integer sample at avg when that is not negative. w is 4, 8 or 16.
 TEXT ·mcTapH8NEON(SB), NOSPLIT, $0-56
 	MOVD dst+0(FP), R0
 	MOVD dstStride+8(FP), R1
@@ -151,8 +137,6 @@ w8store:
 
 	RET
 
-	// A four wide block is only guaranteed src[-2] to src[w+2], so its rows
-	// are loaded four bytes at a time rather than eight.
 w4rows:
 	TAPS
 
@@ -189,9 +173,6 @@ w4store:
 	RET
 
 // func mcTapV8NEON(dst *uint8, dstStride int, src *uint8, srcStride, w, h, avg int)
-//
-// The vertical six-tap of 8.4.2.2.1 over a w by h block, averaged with the
-// integer sample avg rows away when that is not negative. w is 4, 8 or 16.
 TEXT ·mcTapV8NEON(SB), NOSPLIT, $0-56
 	MOVD dst+0(FP), R0
 	MOVD dstStride+8(FP), R1
@@ -263,8 +244,6 @@ v8store:
 
 	RET
 
-	// A four wide block is only guaranteed its own w samples, so its rows are
-	// loaded four bytes at a time rather than eight.
 v4rows:
 	ROWS
 
@@ -301,10 +280,6 @@ v4store:
 	RET
 
 // func mcDiag8NEON(dst *uint8, dstStride int, src *uint8, srcStride, w, h, dx, dy int)
-//
-// The diagonal quarter-sample positions of 8.4.2.2.1, the horizontal half
-// sample of the row dy below averaged with the vertical half sample of the
-// column dx across. w is 4, 8 or 16.
 TEXT ·mcDiag8NEON(SB), NOSPLIT, $0-64
 	MOVD dst+0(FP), R0
 	MOVD dstStride+8(FP), R1
@@ -412,8 +387,6 @@ g8chunk:
 
 	RET
 
-	// A four wide block is only guaranteed src[-2] to src[w+2] either way, so
-	// its rows are loaded four bytes at a time rather than eight.
 g4rows:
 	SUB $2, R26, R7
 	SUB $1, R26, R8
@@ -476,12 +449,6 @@ g4rows:
 	RET
 
 // func mcTapHV8NEON(dst *uint8, dstStride int, src *uint8, srcStride int, inter *int16, avg *uint8, w, h int)
-//
-// The centre position of 8.4.2.2.1. The horizontal six-tap of every row lands
-// unrounded in inter, whose rows are a fixed sixteen samples apart, and the
-// vertical six-tap of those needs thirty-two bits. avg is the half sample the
-// four positions beside the centre average with, or nil at the centre itself.
-// w is 4, 8 or 16.
 TEXT ·mcTapHV8NEON(SB), NOSPLIT, $0-64
 	MOVD dst+0(FP), R0
 	MOVD dstStride+8(FP), R1

@@ -6,8 +6,6 @@ const (
 	colFldToFrm
 )
 
-// colocated is the picture 8.4.1.2.1 reads motion from, and which of its
-// fields a frame macroblock reads.
 type colocated struct {
 	pic    *Picture
 	base   int
@@ -30,8 +28,6 @@ func (d *Decoder) setColocated(r refPic) {
 
 	parity := r.parity
 
-	// A frame reads whichever field of a two-field picture its own count is
-	// nearer, and the bottom when they are equally near.
 	if !d.fieldPic && (frame.fieldCoded || frame.pairCoded) {
 		parity = parBot
 		if abs32(r.fields[parTop].poc-d.curPOC) < abs32(r.fields[parBot].poc-d.curPOC) {
@@ -46,14 +42,10 @@ func (d *Decoder) setColocated(r refPic) {
 	}
 }
 
-// fieldMB reports a macroblock coded as a field, which is every macroblock of
-// a field picture and the pairs an MBAFF frame codes that way.
 func (d *Decoder) fieldMB(addr int32) bool {
 	return d.fieldPic || d.mbaff && d.mbs[addr].field
 }
 
-// frameRow is the luma row of the frame that row y of the current macroblock
-// holds. Two pictures of different structure are compared there.
 func (d *Decoder) frameRow(addr int32, y int) int {
 	switch {
 	case d.fieldPic:
@@ -67,8 +59,6 @@ func (d *Decoder) frameRow(addr int32, y int) int {
 	return 32*(int(d.mbRow)/2) + 16*int(addr%2) + y
 }
 
-// colFieldMB reports the co-located macroblock at frame row fr as one coded as
-// a field.
 func (d *Decoder) colFieldMB(fr int) bool {
 	c := &d.col
 
@@ -82,8 +72,6 @@ func (d *Decoder) colFieldMB(fr int) bool {
 	return c.pic.colField[2*(int32(fr/32)*int32(c.pic.colW)+d.mbCol)]
 }
 
-// colMode is vertMvScale of Table 8-8: the two pictures agree, or one of them
-// counts rows twice as fast as the other.
 func (d *Decoder) colMode(addr int32) int {
 	if d.col.pic == nil {
 		return colOneToOne
@@ -103,9 +91,6 @@ func (d *Decoder) colMode(addr int32) int {
 	return colFldToFrm
 }
 
-// colBlock is the co-located block of 8.4.1.2.1 and Table 8-8, derived by
-// taking the block to a frame row and reading whatever the other picture put
-// there.
 func (d *Decoder) colBlock(addr int32, x, y int) (mvInfo, bool) {
 	c := &d.col
 	if c.pic == nil || c.pic.col == nil {
@@ -127,8 +112,6 @@ func (d *Decoder) colBlock(addr int32, x, y int) (mvInfo, bool) {
 
 	switch {
 	case c.pic.fieldCoded:
-		// A field macroblock predicts from the field of the same parity; a
-		// frame macroblock from whichever field the slice chose.
 		if d.mbaff && d.mbs[addr].field {
 			base = int(addr%2) * (len(c.pic.col) / 2)
 		}
@@ -164,7 +147,6 @@ func (d *Decoder) colBlock(addr int32, x, y int) (mvInfo, bool) {
 	return c.pic.col[i], true
 }
 
-// curParity is the field the current macroblock belongs to.
 func (d *Decoder) curParity(addr int32) int {
 	if d.fieldPic {
 		return d.bottom
@@ -173,7 +155,6 @@ func (d *Decoder) curParity(addr int32) int {
 	return int(addr % 2)
 }
 
-// spatialDirectBase is the macroblock-level part of 8.4.1.2.2.
 func (d *Decoder) spatialDirectBase(n *neighbors, addr int32) (refIdx [2]int8, mv [2][2]int16, zero bool) {
 	var na, nb, nc mvInfo
 
@@ -232,14 +213,11 @@ func (d *Decoder) colZero(addr int32, x, y int) bool {
 	return c.mv[l][0] >= -1 && c.mv[l][0] <= 1 && c.mv[l][1] >= -1 && c.mv[l][1] <= 1
 }
 
-// directSpatial is 8.4.1.2.2 applied over one region of the macroblock.
 func (d *Decoder) directSpatial(addr int32, n *neighbors, x, y, w, h int) {
 	d.waitCol(addr)
 
 	refIdx, mv, zero := d.spatialDirectBase(n, addr)
 
-	// direct_8x8_inference_flag makes colZero read the corner of each 8x8, so
-	// the four blocks of one share a vector and are predicted together.
 	step := 4
 	if d.direct8x8 {
 		step = 8
@@ -307,7 +285,6 @@ func (d *Decoder) predictQuads(addr int32, x, y int, p *[4]mvInfo) {
 	}
 }
 
-// directTemporal is 8.4.1.2.3.
 func (d *Decoder) directTemporal(addr int32, x, y, w, h int) {
 	d.waitCol(addr)
 
@@ -416,12 +393,9 @@ func (d *Decoder) temporalAt(addr int32, x, y int) mvInfo {
 	return m
 }
 
-// listIndexOf is MapColToList0 of 8.4.1.2.3.
 func (d *Decoder) listIndexOf(addr int32, list int, ref int32) int8 {
 	frame := identFrame(ref)
 
-	// The parity a Frm_To_Fld entry must match is the current field's: the
-	// picture's for a field picture, the macroblock's for a field pair.
 	parity := d.bottom
 	if d.mbaff {
 		parity = d.mbParity

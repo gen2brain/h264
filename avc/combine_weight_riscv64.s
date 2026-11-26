@@ -3,11 +3,6 @@
 #include "textflag.h"
 
 // func combineWeight8RVV(dst *uint8, dstStride int, a, b *uint8, w, h int, wt *biWeight)
-//
-// The bi-prediction of 8.4.2.3 where the weights are not equal, which is
-// (a*w0 + b*w1 + 1<<logWD) >> (logWD+1), offset and clipped. The products are
-// taken to thirty-two bits, which sixteen would overflow, so the narrowing
-// back to samples takes two steps.
 TEXT ·combineWeight8RVV(SB), NOSPLIT, $0-56
 	MOV dst+0(FP), X10
 	MOV dstStride+8(FP), X11

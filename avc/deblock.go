@@ -44,7 +44,6 @@ type sliceParams struct {
 	chromaOff   [2]int32
 }
 
-// boundaryStrength is 8.7.2.1.
 func (d *Decoder) boundaryStrength(pAddr, qAddr int32, p, q *mbInfo, pBlk, qBlk uint8,
 	mbEdge, vertical bool,
 ) int32 {
@@ -62,7 +61,6 @@ func (d *Decoder) boundaryStrength(pAddr, qAddr int32, p, q *mbInfo, pBlk, qBlk 
 		return 2
 	}
 
-	// mixedModeEdgeFlag: the two sides count their vectors in different units.
 	if d.mbaff && p.field != q.field {
 		return 1
 	}
@@ -75,7 +73,6 @@ func (d *Decoder) boundaryStrength(pAddr, qAddr int32, p, q *mbInfo, pBlk, qBlk 
 	return motionStrength(d.mvAt(pAddr, pBlk), d.mvAt(qAddr, qBlk), limit)
 }
 
-// motionStrength is the last clause of 8.7.2.1.
 func motionStrength(p, q *mvInfo, vlimit int32) int32 {
 	if p.equal(q) {
 		return 0
@@ -250,7 +247,6 @@ func filterChroma(ps []uint8, pOff, pStep int, qs []uint8, qOff, qStep int, bS i
 	qs[qOff] = uint8(clip1(q0-delta, e.maxC))
 }
 
-// filterLumaEdge filters the sixteen lines of one luma edge.
 func filterLumaEdge(pix []uint8, off, pStep, step int, bs *[4]int32, e *edgeParams) {
 	if e.alphaY == 0 {
 		return
@@ -285,8 +281,6 @@ func filterLumaEdge(pix []uint8, off, pStep, step int, bs *[4]int32, e *edgePara
 	filterLumaEdgeGo(pix, off, pStep, step, bs, e)
 }
 
-// rowStrengths packs the four groups' tc0 for the kernel, with -1 for a group
-// to leave alone, and reports an edge the kernel does not take.
 func rowStrengths(bs *[4]int32, e *edgeParams) (uint64, bool) {
 	var tc uint64
 
@@ -336,8 +330,6 @@ func filterLumaEdgeGo(pix []uint8, off, pStep, step int, bs *[4]int32, e *edgePa
 	}
 }
 
-// chromaStrengths packs the tc of each group, -1 for a group to leave alone
-// and -2 for bS four.
 func chromaStrengths(bs *[4]int32, e *edgeParams) uint64 {
 	var tc uint64
 
@@ -357,7 +349,6 @@ func chromaStrengths(bs *[4]int32, e *edgeParams) uint64 {
 	return tc
 }
 
-// filterChromaEdge is filterLumaEdge for the eight lines of a chroma edge.
 func filterChromaEdge(pix []uint8, off, pStep, step int, bs *[4]int32, e *edgeParams) {
 	if e.alphaC == 0 {
 		return
@@ -394,7 +385,6 @@ func filterChromaEdgeGo(pix []uint8, off, pStep, step int, bs *[4]int32, e *edge
 	}
 }
 
-// filterLumaLine is one line of a luma edge.
 func filterLumaLine(ps []uint8, pOff, pStep int, qs []uint8, qOff, qStep int,
 	bS int32, e *edgeParams,
 ) {
@@ -411,7 +401,6 @@ func (d *Decoder) deblockPicture(slices []sliceParams) {
 	d.deblockRange(slices, 0, d.mbWidth*d.mbHeight)
 }
 
-// deblockRange filters the macroblocks of [first, end).
 func (d *Decoder) deblockRange(slices []sliceParams, first, end int32) {
 	if d.cur.Y16 != nil && d.mbaff {
 		for addr := first; addr < end; addr++ {
@@ -782,7 +771,6 @@ func (d *Decoder) deblockAcross(sp *sliceParams, addr, a int32) bool {
 	return sp.disableIDC == 2 && d.mbs[a].sliceID != d.mbs[addr].sliceID
 }
 
-// lumaLine filters one line of a luma edge.
 func (d *Decoder) lumaLine(pl mbLayout, px, py int, ql mbLayout, qx, qy int,
 	vertical bool, bS int32, e *edgeParams,
 ) {
@@ -826,8 +814,6 @@ func (d *Decoder) chromaLine(pl mbLayout, px, py int, ql mbLayout, qx, qy, comp 
 	filterChroma(pPlane, pOff, pStep, qPlane, qOff, qStep, bS, e)
 }
 
-// edgeParamsFor is 8.7.2. Only a 4:4:4 chroma plane takes the luma filter of
-// 8.7.2.3 at the chroma quantiser; a separately coded plane is monochrome.
 func (d *Decoder) edgeParamsFor(pAddr, qAddr int32, sp *sliceParams, comp int) edgeParams {
 	chroma := d.mbPlanes > 1 && d.plane > 0
 	if chroma {
@@ -1058,7 +1044,6 @@ func (d *Decoder) motionEdges(mb *mbInfo) (v, h uint8) {
 	return 7, 7
 }
 
-// uniformMotion reports a macroblock coded as one inter partition.
 func uniformMotion(mb *mbInfo) bool {
 	switch mb.typ {
 	case mbTypePSkip, mbTypeP16x16, mbTypeB16x16:
@@ -1162,7 +1147,6 @@ func (d *Decoder) innerStrengths(st *innerBS, addr int32, mb *mbInfo, coded uint
 	}
 }
 
-// deblockInner filters the internal edges of 8.7.1.
 func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, sp *sliceParams, st *innerBS,
 	chroma, vertical bool,
 ) {
@@ -1248,8 +1232,6 @@ func (d *Decoder) chromaEdges(p *Picture, off, pStep, step int, bs *[4]int32, e 
 	d.filterChromaMbEdge(p.Cr, off, pStep, step, bs, &e[1], vertical)
 }
 
-// filterChromaMbEdge is filterChromaEdge over a whole macroblock edge, which
-// at 4:2:2 runs twice the length its four strength groups were derived for.
 func (d *Decoder) filterChromaMbEdge(pix []uint8, off, pStep, step int, bs *[4]int32,
 	e *edgeParams, vertical bool,
 ) {
@@ -1266,7 +1248,6 @@ func (d *Decoder) filterChromaMbEdge(pix []uint8, off, pStep, step int, bs *[4]i
 	}
 }
 
-// deblockLeftEdge is the vertical macroblock edge of 8.7.1.
 func (d *Decoder) deblockLeftEdge(addr int32, mb *mbInfo, lay mbLayout, n *neighbors,
 	sp *sliceParams, chroma bool,
 ) {
@@ -1336,7 +1317,6 @@ func (d *Decoder) deblockLeftEdge(addr int32, mb *mbInfo, lay mbLayout, n *neigh
 	}
 }
 
-// deblockLeftLines is the left edge where the two sides do not share a plane.
 func (d *Decoder) deblockLeftLines(bs *[4]int32, pLay, qLay mbLayout, e *[2]edgeParams,
 	chroma bool,
 ) {
@@ -1381,7 +1361,6 @@ func (d *Decoder) deblockLeftLines(bs *[4]int32, pLay, qLay mbLayout, e *[2]edge
 	}
 }
 
-// deblockLeftSplit is the left edge of a mixed macroblock pair.
 func (d *Decoder) deblockLeftSplit(addr int32, mb *mbInfo, lay mbLayout, n *neighbors,
 	sp *sliceParams, chroma bool,
 ) {
@@ -1426,7 +1405,6 @@ func (d *Decoder) deblockLeftSplit(addr int32, mb *mbInfo, lay mbLayout, n *neig
 	}
 }
 
-// deblockTopEdge is the horizontal macroblock edge of 8.7.1.
 func (d *Decoder) deblockTopEdge(addr int32, mb *mbInfo, lay mbLayout, n *neighbors,
 	sp *sliceParams, chroma bool,
 ) {
@@ -1457,7 +1435,6 @@ func (d *Decoder) deblockTopEdge(addr int32, mb *mbInfo, lay mbLayout, n *neighb
 
 	pLay := d.layout(a)
 
-	// A field macroblock filters its top edge in field lines.
 	if d.mbaff && mb.field {
 		pLay = mbLayout{pic: d.cur.field(int(addr % 2)), x: lay.x, y: lay.y - 16}
 	}

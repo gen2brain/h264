@@ -111,8 +111,6 @@ func residualBlockAsmARM64(c *cabac, dst *int32, scan *uint8, sigBase, lastBase 
 //go:noescape
 func combineWeight8NEON(dst *uint8, dstStride int, a, b *uint8, w, h int, wt *biWeight)
 
-// combineWeight reaches the kernel by a direct call: a dispatch table would
-// take the weights through a function value, and the pointer would escape.
 func combineWeight(dst *uint8, dstStride int, a, b *uint8, w, h int, wt *biWeight) bool {
 	combineWeight8NEON(dst, dstStride, a, b, w, h, wt)
 

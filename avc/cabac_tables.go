@@ -2,7 +2,6 @@
 
 package avc
 
-// rangeTabLPS is Table 9-44, indexed by pStateIdx and qCodIRangeIdx.
 var rangeTabLPS = [64][4]uint8{
 	{128, 176, 208, 240},
 	{128, 167, 197, 227},
@@ -70,7 +69,6 @@ var rangeTabLPS = [64][4]uint8{
 	{2, 2, 2, 2},
 }
 
-// transIdxLPS and transIdxMPS are Table 9-45.
 var transIdxLPS = [64]uint8{
 	0, 0, 1, 2, 2, 4, 4, 5, 6, 7, 8, 9, 9, 11, 11, 12,
 	13, 13, 15, 15, 16, 16, 18, 18, 19, 19, 21, 21, 22, 22, 23, 24,
@@ -85,8 +83,6 @@ var transIdxMPS = [64]uint8{
 	49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 62, 63,
 }
 
-// cabacInit holds the (m, n) pairs of Tables 9-12 to 9-33, indexed by
-// initType and ctxIdx.
 var cabacInit = [4][1024][2]int8{
 	{
 		{20, -15},

@@ -135,7 +135,6 @@ type mbInfo struct {
 	done bool
 }
 
-// coded is the coefficient test of 8.7.2.1, at 8x8 granularity when in use.
 func (m *mbInfo) coded(blk uint8) bool {
 	if !m.trans8x8 {
 		return m.nz[blk] != 0
@@ -150,7 +149,6 @@ func (m *mbInfo) isInterB() bool {
 	return m.typ >= mbTypeB16x16
 }
 
-// noSmallParts is noSubMbPartSizeLessThan8x8Flag of 7.3.5.
 func (d *Decoder) noSmallParts(m *mbInfo) bool {
 	if m.isInterB() {
 		return d.noSmallPartsB(m)
@@ -169,7 +167,6 @@ func (d *Decoder) noSmallParts(m *mbInfo) bool {
 	return true
 }
 
-// planeLayer is the macroblock layer of one independently coded colour plane.
 type planeLayer struct {
 	mbs     []mbInfo
 	mvd     []int16
@@ -227,8 +224,6 @@ type Decoder struct {
 	frameDecoder
 }
 
-// stream is the state that outlives a picture: the parameter sets, the decoded
-// picture buffer and the pictures waiting to be output.
 type stream struct {
 	sps map[uint32]*SPS
 	pps map[uint32]*PPS
@@ -257,8 +252,6 @@ type stream struct {
 	failed   error
 }
 
-// frameDecoder is the state of one coded picture, from the parameter sets it
-// activates to the samples it writes.
 type frameDecoder struct {
 	activeSPS *SPS
 	activePPS *PPS
@@ -273,7 +266,6 @@ type frameDecoder struct {
 	mbWidthC, mbHeightC   int
 	chromaBlocks          int
 
-	// mbPlanes is the colour plane count one macroblock layer carries, 7.3.5.3.
 	mbPlanes int
 
 	maxY, maxC           int32
@@ -295,8 +287,6 @@ type frameDecoder struct {
 	mvs          []mvInfo
 	mvd          []int16
 
-	// A picture with separate_colour_plane_flag carries three independently
-	// coded planes, each with its own macroblock layer.
 	separate   bool
 	plane      int
 	planesSeen uint8
@@ -326,8 +316,6 @@ type frameDecoder struct {
 	list  []refPic
 	list1 []refPic
 
-	// listScratch is where 8.4.2.1 builds a slice's lists before queueSlice
-	// takes a copy. The decode reads list and list1, which the copy owns.
 	listScratch [2][]refPic
 
 	constrainedIntra bool
@@ -385,16 +373,10 @@ type frameDecoder struct {
 	bufs frameBufs
 }
 
-// sliceJob is one slice held until its picture is complete. What it carries is
-// what the data decode reads and a later slice header would overwrite: the
-// reference lists and the co-located picture, which depend on the state of the
-// decoded picture buffer at the moment the slice arrived.
 type sliceJob struct {
 	nalType NALType
 	refIDC  uint8
 
-	// data is the slice's bitstream, in buf when the job outlives the call
-	// that queued it and pointing at the caller's own bytes when it does not.
 	data []byte
 	buf  []byte
 
@@ -412,7 +394,6 @@ type sliceJob struct {
 	colShort bool
 }
 
-// init brings up the state a zero Decoder does not have.
 func (d *Decoder) init() {
 	if d.stream == nil {
 		d.stream = &stream{sps: map[uint32]*SPS{}, pps: map[uint32]*PPS{}}
@@ -595,9 +576,6 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 
 	idr := nal.Type == NALSliceIDR
 
-	// Every colour plane of a picture coded with separate_colour_plane_flag
-	// opens with first_mb_in_slice zero, so a plane already seen is what says
-	// the access unit has ended.
 	key := keyOf(h, nal, sps)
 
 	start := d.cur == nil || !d.haveLast || key.firstOfPicture(d.last)
@@ -711,9 +689,6 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 	return d.runSlices()
 }
 
-// queueSlice holds a slice for its picture's decode. The bitstream is copied
-// because the caller owns what it handed to [Decoder.DecodeNAL] and a picture
-// spans several calls.
 func (d *Decoder) queueSlice(nal NALUnit, h *SliceHeader, sps *SPS, pps *PPS) {
 	n := len(d.jobs)
 
@@ -749,7 +724,6 @@ func (d *Decoder) queueSlice(nal NALUnit, h *SliceHeader, sps *SPS, pps *PPS) {
 	}
 }
 
-// runSlices decodes the slices queued since it last ran, which 7.3.4 orders.
 func (d *Decoder) runSlices() error {
 	var first error
 
@@ -783,7 +757,6 @@ func (d *Decoder) runSlices() error {
 	return first
 }
 
-// applySlice restores what queueSlice held and derives the rest again.
 func (d *Decoder) applySlice(j *sliceJob) {
 	d.selectPlane(j.plane)
 
@@ -821,12 +794,6 @@ func (d *Decoder) applySlice(j *sliceJob) {
 	}
 }
 
-// filterRow runs 8.7 over the macroblock rows reconstruction has left far
-// enough behind. Filtering a macroblock rewrites its own samples, three columns
-// into the one on its left and three rows into the one above, while 8.3.1.2
-// predicts from unfiltered neighbours as far back as the corner at (-1, -1) —
-// one row and one macroblock. A whole row goes at once, because filtering a
-// macroblock at a time costs more in locality than the finer progress is worth.
 func (d *Decoder) filterRow(addr int32) {
 	if d.doneNext == d.prefix {
 		d.prefix = max(d.prefix, addr)
@@ -866,8 +833,6 @@ func (d *Decoder) filterRow(addr int32) {
 	d.publish()
 }
 
-// publish records the rows 8.7 has finished, which is what a later picture
-// waits on before it reads them.
 func (d *Decoder) publish() {
 	if p := d.curFrame.prog; p != nil {
 		parity, rows := d.frameRows(d.filtered)
@@ -901,8 +866,6 @@ func (d *Decoder) frameRows(addr int32) (int, int) {
 	return d.bottom, 2 * rows
 }
 
-// filterRest runs 8.7 over what filterRow has left, which is a picture whose
-// planes are coded apart and the last rows of every other picture.
 func (d *Decoder) filterRest() {
 	if d.separate || d.mbPlanes > 1 {
 		d.deblockPlanes()
@@ -916,7 +879,6 @@ func (d *Decoder) filterRest() {
 	}
 }
 
-// deblockPlanes runs 8.7 over each colour plane.
 func (d *Decoder) deblockPlanes() {
 	if d.separate {
 		for i := range d.planeState {
@@ -952,7 +914,6 @@ func (d *Decoder) deblockPlanes() {
 	d.plane, d.cur = 0, cur
 }
 
-// planeList points a reference list at the colour plane the slice codes.
 func (d *Decoder) planeList(l []refPic) {
 	if !d.separate {
 		return
@@ -965,8 +926,6 @@ func (d *Decoder) planeList(l []refPic) {
 	}
 }
 
-// selectPlane makes the macroblock layer of one colour plane current. A stream
-// without separate_colour_plane_flag has only the one.
 func (d *Decoder) selectPlane(id int) {
 	if d.planeState[d.plane].mbs != nil {
 		d.planeState[d.plane].prefix = d.prefix
@@ -1014,7 +973,6 @@ func sliceTypeName(t SliceType) string {
 	return "I"
 }
 
-// useFieldMB switches the scans of 8.5.6.
 func (d *Decoder) useFieldMB(field bool) {
 	d.curField = field
 
@@ -1271,7 +1229,6 @@ func (d *Decoder) finishPicture() error {
 	return err
 }
 
-// markCurrent is 8.2.5.1.
 func (d *Decoder) markCurrent(h *SliceHeader, frame *Picture,
 	frameNum, currPicNum int32, fieldPic bool, bottom int,
 ) {

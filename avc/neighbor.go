@@ -24,7 +24,6 @@ const (
 type neighbors struct {
 	a, b, c, d int32
 
-	// pa to pd are the top macroblock of each neighbouring pair.
 	pa, pb, pc, pd int32
 
 	mbaff   bool
@@ -121,7 +120,6 @@ func (d *Decoder) available(cur, a int32) int32 {
 	return a
 }
 
-// availableIn is 6.4.8, with the slice test dropped for the loop filter.
 func (d *Decoder) availableIn(n *neighbors, cur, a int32) int32 {
 	if a < 0 || a >= cur {
 		return mbUnavailable
@@ -134,12 +132,10 @@ func (d *Decoder) availableIn(n *neighbors, cur, a int32) int32 {
 	return a
 }
 
-// wrap reduces a neighbouring coordinate into its macroblock.
 func wrap(v, n int) int {
 	return (v + n) & (n - 1)
 }
 
-// loc is 6.4.12 for a location relative to the current macroblock.
 func (d *Decoder) loc(n *neighbors, xN, yN, maxW, maxH int) (mbAddr int32, xW, yW int) {
 	if n.mbaff {
 		return d.locMbaff(n, xN, yN, maxW, maxH)
@@ -180,7 +176,6 @@ func (d *Decoder) locResolve(n *neighbors, mb int32, xN, yM, maxW, maxH int) (in
 	return mb, wrap(xN, maxW), wrap(yM, maxH)
 }
 
-// locMbaff is Table 6-4.
 func (d *Decoder) locMbaff(n *neighbors, xN, yN, maxW, maxH int) (int32, int, int) {
 	switch {
 	case xN >= 0 && xN < maxW && yN >= 0 && yN < maxH:
@@ -237,7 +232,6 @@ func (d *Decoder) locMbaff(n *neighbors, xN, yN, maxW, maxH int) (int32, int, in
 	return d.locResolve(n, pair+lower, xN, row&(maxH-1), maxW, maxH)
 }
 
-// lumaBlockNeighbor is 6.4.11.4.
 func (d *Decoder) lumaBlockNeighbor(n *neighbors, xN, yN int) (mbAddr int32, blk uint8) {
 	mbAddr, xW, yW := d.loc(n, xN, yN, 16, 16)
 	if mbAddr == mbUnavailable {
@@ -247,7 +241,6 @@ func (d *Decoder) lumaBlockNeighbor(n *neighbors, xN, yN int) (mbAddr int32, blk
 	return mbAddr, blk4x4Idx[yW/4][xW/4]
 }
 
-// chromaBlockNeighbor is 6.4.11.5 for a chroma block of mbW by mbH samples.
 func (d *Decoder) chromaBlockNeighbor(n *neighbors, xN, yN, mbW, mbH int) (mbAddr int32, blk uint8) {
 	mbAddr, xW, yW := d.loc(n, xN, yN, mbW, mbH)
 	if mbAddr == mbUnavailable {

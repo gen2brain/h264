@@ -27,8 +27,6 @@ var qpcTable = [52]int32{
 	39, 39,
 }
 
-// chromaQP is QPc of Table 8-15, which 8.7.2.2 wants without QpBdOffsetC and
-// 8.5.8 wants with it.
 func chromaQP(qpY, offset, bdOffsetC int32) int32 {
 	qpi := clip3(-bdOffsetC, 51, qpY+offset)
 	if qpi < 0 {
@@ -38,7 +36,6 @@ func chromaQP(qpY, offset, bdOffsetC int32) int32 {
 	return qpcTable[qpi]
 }
 
-// levelScale holds the products of 8.5.9 in raster order.
 type levelScale struct {
 	l4 [6][6][16]int32
 	l8 [6][6][64]int32
@@ -147,8 +144,6 @@ func dequantChromaDC(dc []int32, scaleDC, qp, shift int32) {
 	}
 }
 
-// idctAdd4x4 is 8.5.12.2 with the sample construction of 8.5.13 folded into
-// its second pass, so the block is not written out and read back between them.
 func idctAdd4x4[P pixel](dst []P, off, stride int, b *[16]int32, maxVal int32) {
 	switch d := any(dst).(type) {
 	case []uint8:
@@ -298,8 +293,6 @@ func hadamard4x4(dc *[16]int32) {
 	}
 }
 
-// hadamard2x4 is the chroma DC transform of 8.5.11.1 at 4:2:2, over a 2 wide
-// by 4 tall array in raster order.
 func hadamard2x4(dc []int32) {
 	for j := range 2 {
 		c0, c1, c2, c3 := dc[j], dc[2+j], dc[4+j], dc[6+j]

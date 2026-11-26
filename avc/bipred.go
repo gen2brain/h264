@@ -41,9 +41,6 @@ func (d *Decoder) refList(list int) []refPic {
 	return d.list
 }
 
-// refEntry is 8.4.2.1. A field macroblock of a pair predicts from a field of
-// the frame the list names, which is built in tmp; every other case addresses
-// the list itself.
 func (d *Decoder) refEntry(tmp *refPic, list int, idx int8) *refPic {
 	l := d.refList(list)
 
@@ -74,7 +71,6 @@ func (d *Decoder) refEntry(tmp *refPic, list int, idx int8) *refPic {
 	return tmp
 }
 
-// numRefIdx is 7.4.5.1.
 func (d *Decoder) numRefIdx(h *SliceHeader, list int) int {
 	n := int(h.NumRefIdxL0ActiveMinus1) + 1
 	if list == 1 {
@@ -97,7 +93,6 @@ func (d *Decoder) refListLen(list int) int {
 	return n
 }
 
-// predictPart runs the prediction of 8.4.2 for one partition.
 func (d *Decoder) predictPart(addr int32, x, y, w, h int, m mvInfo) {
 	if d.lay.pic.Y16 != nil {
 		d.predictPartWide(addr, x, y, w, h, m)
@@ -267,7 +262,6 @@ func (d *Decoder) predictPartWide(addr int32, x, y, w, h int, m mvInfo) {
 	}
 }
 
-// biWeights is 8.4.2.3.1.
 func (d *Decoder) biWeights(wt *biWeight, r0, r1 int8) {
 	*wt = biWeight{w0: 1, w1: 1, maxVal: d.maxY}
 
@@ -285,8 +279,6 @@ func (d *Decoder) biWeights(wt *biWeight, r0, r1 int8) {
 	}
 }
 
-// biWeightsChroma is 8.4.2.3.1 for both chroma components, which the implicit
-// and default modes weight alike and only the explicit one separates.
 func (d *Decoder) biWeightsChroma(wt *[2]biWeight, r0, r1 int8) {
 	wt[0] = biWeight{w0: 1, w1: 1, maxVal: d.maxC}
 
@@ -314,7 +306,6 @@ func (d *Decoder) biWeightsChroma(wt *[2]biWeight, r0, r1 int8) {
 
 const implicitBias = 1000
 
-// implicitWeights is the implicit mode of 8.4.2.3.1.
 func (d *Decoder) implicitWeights(wt *biWeight, r0, r1 int8) {
 	wt.o0, wt.o1, wt.logWD = 0, 0, 5
 
@@ -376,7 +367,6 @@ func (d *Decoder) deriveImplicit(r0, r1 int8) int32 {
 	return dsf >> 2
 }
 
-// distScaleFactor is the vector scaling of 8.4.1.2.3.
 func distScaleFactor(curPOC, poc0, poc1 int32) (int32, bool) {
 	td := clip3(-128, 127, poc1-poc0)
 	if td == 0 {

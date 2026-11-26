@@ -289,7 +289,6 @@ func TestInitState(t *testing.T) {
 	}
 }
 
-// TestCABACLayout guards the offsets the cabac_*.s files hold as constants.
 func TestCABACLayout(t *testing.T) {
 	var (
 		c cabac
@@ -321,7 +320,6 @@ func TestCABACLayout(t *testing.T) {
 	}
 }
 
-// sigBlock is one significance map, as the category that carries it.
 type sigBlock struct {
 	cat      int
 	field    int
@@ -348,7 +346,6 @@ func sigBlocks() []sigBlock {
 	return blocks
 }
 
-// encodeSignificance writes the bins 9.3.2.3 reads for the given map.
 func encodeSignificance(e *cabacEncoder, b sigBlock, sig []uint8, numCoeff int) {
 	sigBase := int(sigCoeffOffset[b.field][b.cat])
 	lastBase := int(lastCoeffOffset[b.field][b.cat])

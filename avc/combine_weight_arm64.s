@@ -11,8 +11,6 @@
 #define SQXTN2_8H(Vd, Vn)     WORD $(0x4e614800 | ((Vn) << 5) | (Vd))
 #define SQXTUN8B(Vd, Vn)      WORD $(0x2e212800 | ((Vn) << 5) | (Vd))
 
-// SAMPLES weights the eight predictions at (R2) and (R3) into V6.B8. The
-// products are taken to thirty-two bits, which sixteen would overflow.
 #define SAMPLES               \
 	VLD1  (R2), [V0.B8];  \
 	VLD1  (R3), [V1.B8];  \
@@ -33,11 +31,6 @@
 	SQXTUN8B(6, 6)
 
 // func combineWeight8NEON(dst *uint8, dstStride int, a, b *uint8, w, h int, wt *biWeight)
-//
-// The bi-prediction of 8.4.2.3 where the weights are not equal, which is
-// (a*w0 + b*w1 + 1<<logWD) >> (logWD+1), offset and clipped. The two
-// predictions are packed w apart, so eight samples cover four rows at w two
-// and two at w four. w is 2, 4, 8 or 16 and the samples are eight bit.
 TEXT ·combineWeight8NEON(SB), NOSPLIT, $0-56
 	MOVD dst+0(FP), R0
 	MOVD dstStride+8(FP), R1

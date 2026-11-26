@@ -51,7 +51,6 @@ func (e *dpbEntry) frameStatus() int {
 	return refUnused
 }
 
-// framePOC is PicOrderCnt of 8.2.1 for a frame or complementary field pair.
 func (e *dpbEntry) framePOC() int32 {
 	switch {
 	case e.field[0].status == refUnused:
@@ -104,7 +103,6 @@ func (r refPic) asField(p, bottom int) refPic {
 	}
 }
 
-// ident names the frame store and field a list entry predicts from.
 func (r refPic) ident() int32 {
 	if r.id == 0 {
 		return 0
@@ -192,7 +190,6 @@ func (b *dpb) reset() {
 	b.prevRefFrameNum = 0
 }
 
-// fillFrameNumGap is 8.2.5.2.
 func (b *dpb) fillFrameNumGap(frameNum, maxFrameNum int32) {
 	if frameNum == b.prevRefFrameNum || frameNum == (b.prevRefFrameNum+1)%maxFrameNum {
 		return
@@ -224,7 +221,6 @@ func (b *dpb) fillFrameNumGap(frameNum, maxFrameNum int32) {
 	}
 }
 
-// poc is 8.2.1, returning the order count of both fields.
 func (b *dpb) poc(s *SPS, h *SliceHeader, idr bool, refIDC uint8) (top, bot int32) {
 	if idr {
 		b.prevPocMsb, b.prevPocLsb = 0, 0
@@ -353,7 +349,6 @@ func (b *dpb) pocType2(s *SPS, h *SliceHeader, idr bool, refIDC uint8) (top, bot
 	return poc, poc
 }
 
-// updatePicNums is 8.2.4.1.
 func (b *dpb) updatePicNums(frameNum, maxFrameNum int32, fieldPic bool, bottom int) {
 	for i := range b.entries {
 		e := &b.entries[i]
@@ -395,7 +390,6 @@ func (b *dpb) collect(want func(*dpbEntry) bool) []*dpbEntry {
 	return out
 }
 
-// alternate is 8.2.4.2.5.
 func alternate(list []refPic, frames []*dpbEntry, status, bottom int) []refPic {
 	var same, opp []refPic
 
@@ -422,7 +416,6 @@ func alternate(list []refPic, frames []*dpbEntry, status, bottom int) []refPic {
 	return list
 }
 
-// buildListP is 8.2.4.2.1 for a frame and 8.2.4.2.2 with 8.2.4.2.5 for a field.
 func (b *dpb) buildListP(list []refPic, fieldPic bool, bottom int) []refPic {
 	list = list[:0]
 
@@ -455,7 +448,6 @@ func (b *dpb) buildListP(list []refPic, fieldPic bool, bottom int) []refPic {
 	return alternate(list, long, refLongTerm, bottom)
 }
 
-// buildListB is 8.2.4.2.3 for a frame and 8.2.4.2.4 with 8.2.4.2.5 for a field.
 func (b *dpb) buildListB(l0, l1 []refPic, poc int32, fieldPic bool, bottom int) ([]refPic, []refPic) {
 	l0, l1 = l0[:0], l1[:0]
 
@@ -512,7 +504,6 @@ func (b *dpb) buildListB(l0, l1 []refPic, poc int32, fieldPic bool, bottom int) 
 	return l0, l1
 }
 
-// modifyList is 8.2.4.3.1.
 func (b *dpb) modifyList(list []refPic, mods []refPicListModification, num int,
 	currPicNum, maxPicNum int32, fieldPic bool, bottom int,
 ) ([]refPic, error) {
@@ -641,7 +632,6 @@ func (b *dpb) findLongTerm(num int32, fieldPic bool, bottom int) (refPic, bool) 
 	return refPic{}, false
 }
 
-// slidingWindow is 8.2.5.3.
 func (b *dpb) slidingWindow() {
 	n := 0
 
@@ -793,7 +783,6 @@ func (e *dpbEntry) mark(status int, fieldPic bool, parity int) {
 	e.field[1].status = status
 }
 
-// markMMCO is 8.2.5.4.
 func (b *dpb) markMMCO(ops []mmco, currPicNum int32, fieldPic bool, bottom int,
 	cur *dpbEntry, curPar int,
 ) {

@@ -3,11 +3,6 @@
 #include "textflag.h"
 
 // func combineAvg8AVX2(dst *uint8, dstStride int, a, b *uint8, w, h int)
-//
-// The bi-prediction of 8.4.2.3 where the weights are equal and the offsets
-// zero, which is (a+b+1)>>1 and so exactly VPAVGB. The two predictions are
-// packed w apart, so one sixteen byte average covers four rows at w four and
-// two at w eight. w is 2, 4, 8 or 16 and h is even.
 TEXT ·combineAvg8AVX2(SB), NOSPLIT, $0-48
 	MOVQ dst+0(FP), DI
 	MOVQ dstStride+8(FP), R10

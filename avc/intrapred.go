@@ -38,8 +38,6 @@ func clip1(v, maxVal int32) int32 {
 	return v
 }
 
-// leftAt and topAt are the reference samples of 8.3.1.2 with p[-1,-1] reached
-// through either edge.
 func (r *refSamples) leftAt(i int) int32 {
 	if i < 0 {
 		return r.corner
@@ -65,12 +63,9 @@ type refSamples struct {
 	haveLeft   bool
 	haveCorner bool
 
-	// leftBits is the availability of the left column row by row, which the
-	// chroma DC of 8.3.4.1 reads per block.
 	leftBits uint32
 }
 
-// leftGroup reports the four left samples from y as available.
 func (r *refSamples) leftGroup(y int) bool {
 	return r.leftBits>>y&15 == 15
 }

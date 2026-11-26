@@ -14,8 +14,6 @@ DATA tapc5<>+16(SB)/8, $0x0005000500050005
 DATA tapc5<>+24(SB)/8, $0x0005000500050005
 GLOBL tapc5<>(SB), RODATA|NOPTR, $32
 
-// TAP6 leaves the six-tap sum of 8.4.2.2.1 in dst, from the six zero-extended
-// rows a to f, using tmp. a-5b+20c+20d-5e+f is (a+f) + 5*(4*(c+d) - (b+e)).
 #define TAP6(dst, a, b, c, d, e, f, tmp, c5) \
 	VPADDW c, d, dst      \
 	VPSLLW $2, dst, dst   \
@@ -25,8 +23,6 @@ GLOBL tapc5<>(SB), RODATA|NOPTR, $32
 	VPADDW a, f, tmp      \
 	VPADDW tmp, dst, dst
 
-// TAP6D is TAP6 over thirty-two bit lanes, for the second pass of the centre
-// position where the intermediates no longer fit in sixteen bits.
 #define TAP6D(dst, a, b, c, d, e, f, tmp, c5) \
 	VPADDD c, d, dst      \
 	VPSLLD $2, dst, dst   \
@@ -36,22 +32,16 @@ GLOBL tapc5<>(SB), RODATA|NOPTR, $32
 	VPADDD a, f, tmp      \
 	VPADDD tmp, dst, dst
 
-// PACK8 turns eight thirty-two bit lanes into eight clipped samples in the low
-// half of dst.
 #define PACK8(dst) \
 	VPACKSSDW dst, dst, dst \
 	VPERMQ    $0x08, dst, dst \
 	VPACKUSWB dst, dst, dst
 
-// ROUND turns a six-tap sum into a clipped sample, (v+16)>>5 saturated.
 #define ROUND(v, c16) \
 	VPADDW c16, v, v \
 	VPSRAW $5, v, v
 
 // func mcTapH8AVX2(dst *uint8, dstStride int, src *uint8, srcStride, w, h, avg int)
-//
-// The horizontal six-tap of 8.4.2.2.1 over a w by h block, averaged with the
-// integer sample at avg when that is not negative. w is 4, 8 or 16.
 TEXT ·mcTapH8AVX2(SB), NOSPLIT, $0-56
 	MOVQ dst+0(FP), DI
 	MOVQ dstStride+8(FP), R10
@@ -69,8 +59,6 @@ TEXT ·mcTapH8AVX2(SB), NOSPLIT, $0-56
 	CMPQ R8, $8
 	JEQ  h8
 
-	// A four wide block is only guaranteed src[-2] to src[w+2], so its rows
-	// are loaded four bytes at a time rather than eight.
 h4loop:
 	VMOVD -2(SI), X0
 	VMOVD -1(SI), X1
@@ -167,9 +155,6 @@ h16store:
 	RET
 
 // func mcTapV8AVX2(dst *uint8, dstStride int, src *uint8, srcStride, w, h, avg int)
-//
-// The vertical six-tap of 8.4.2.2.1 over a w by h block, averaged with the
-// integer sample avg rows away when that is not negative. w is 4, 8 or 16.
 TEXT ·mcTapV8AVX2(SB), NOSPLIT, $0-56
 	MOVQ dst+0(FP), DI
 	MOVQ dstStride+8(FP), R10
@@ -200,8 +185,6 @@ TEXT ·mcTapV8AVX2(SB), NOSPLIT, $0-56
 	CMPQ R8, $8
 	JEQ  v8
 
-	// A four wide block is only guaranteed its own w samples, so its rows are
-	// loaded four bytes at a time rather than eight.
 v4:
 	VMOVD (AX), X0
 	VMOVD (BX), X1
@@ -316,10 +299,6 @@ v16store:
 	RET
 
 // func mcDiag8AVX2(dst *uint8, dstStride int, src *uint8, srcStride, w, h, dx, dy int)
-//
-// The diagonal quarter-sample positions of 8.4.2.2.1, the horizontal half
-// sample of the row dy below averaged with the vertical half sample of the
-// column dx across. w is 4, 8 or 16.
 TEXT ·mcDiag8AVX2(SB), NOSPLIT, $0-64
 	MOVQ dst+0(FP), DI
 	MOVQ dstStride+8(FP), R10
@@ -351,8 +330,6 @@ TEXT ·mcDiag8AVX2(SB), NOSPLIT, $0-64
 	CMPQ R8, $8
 	JEQ  d8
 
-	// A four wide block is only guaranteed src[-2] to src[w+2] either way, so
-	// its rows are loaded four bytes at a time rather than eight.
 d4:
 	VMOVD -2(BX), X0
 	VMOVD -1(BX), X1
@@ -502,12 +479,6 @@ DATA tapd5<>+24(SB)/8, $0x0000000500000005
 GLOBL tapd5<>(SB), RODATA|NOPTR, $32
 
 // func mcTapHV8AVX2(dst *uint8, dstStride int, src *uint8, srcStride int, inter *int16, avg *uint8, w, h int)
-//
-// The centre position of 8.4.2.2.1. The horizontal six-tap of every row lands
-// unrounded in inter, whose rows are a fixed sixteen samples apart, and the
-// vertical six-tap of those needs thirty-two bits. avg is the half sample the
-// four positions beside the centre average with, or nil at the centre itself.
-// w is 4, 8 or 16.
 TEXT ·mcTapHV8AVX2(SB), NOSPLIT, $0-64
 	MOVQ dst+0(FP), DI
 	MOVQ dstStride+8(FP), R10
@@ -519,7 +490,6 @@ TEXT ·mcTapHV8AVX2(SB), NOSPLIT, $0-64
 
 	VMOVDQU tapc5<>(SB), Y14
 
-	// The first pass runs from two rows above the block to two below it.
 	MOVQ SI, AX
 	SUBQ R11, AX
 	SUBQ R11, AX

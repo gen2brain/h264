@@ -3,10 +3,6 @@
 #include "textflag.h"
 
 // func mcChroma8RVV(dst *uint8, dstStride int, src *uint8, srcStride, w, h, fx, fy int)
-//
-// The bilinear eighth-sample filter of 8.4.2.2.2 where neither fraction is
-// zero. The four weights sum to 64, so 255*64 is the most a lane reaches and
-// sixteen bits hold it. w is 2, 4 or 8.
 TEXT ·mcChroma8RVV(SB), NOSPLIT, $0-64
 	MOV dst+0(FP), X10
 	MOV dstStride+8(FP), X11
@@ -78,9 +74,6 @@ cchunk:
 	RET
 
 // func mcLinear8RVV(dst *uint8, dstStride int, src *uint8, srcStride, step, w, h, f int)
-//
-// The eighth-sample filter of 8.4.2.2.2 where one fraction is zero, step
-// selecting the axis. w is 2, 4 or 8.
 TEXT ·mcLinear8RVV(SB), NOSPLIT, $0-64
 	MOV dst+0(FP), X10
 	MOV dstStride+8(FP), X11

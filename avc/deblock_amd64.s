@@ -80,24 +80,20 @@ GLOBL tcSpread<>(SB), RODATA|NOPTR, $32
 	VPSUBW    Y13, Y3, Y12                      \
 	VPBLENDVB Y9, Y12, Y3, Y3                  
 
-
 // func deblockLumaRowAVX2(pix *uint8, stride int, tc0 uint64, alpha, beta int32)
-//
-// The bS below four filter of 8.7.2.3 over the sixteen samples of one edge
-// between rows, with one tc0 per 4x4 group and -1 for a group to leave alone.
 TEXT ·deblockLumaRowAVX2(SB), NOSPLIT, $0-32
 	MOVQ pix+0(FP), DI
 	MOVQ stride+8(FP), SI
 
 	MOVQ DI, R8
-	SUBQ SI, R8            // p0
+	SUBQ SI, R8
 	MOVQ R8, R9
-	SUBQ SI, R9            // p1
+	SUBQ SI, R9
 	MOVQ R9, R10
-	SUBQ SI, R10           // p2
+	SUBQ SI, R10
 
-	LEAQ (DI)(SI*1), R11   // q1
-	LEAQ (DI)(SI*2), R12   // q2
+	LEAQ (DI)(SI*1), R11
+	LEAQ (DI)(SI*2), R12
 
 	VPMOVZXBW (R10), Y0
 	VPMOVZXBW (R9), Y1
@@ -130,10 +126,6 @@ TEXT ·deblockLumaRowAVX2(SB), NOSPLIT, $0-32
 	RET
 
 // func deblockLumaColAVX2(pix *uint8, stride int, tc0 uint64, alpha, beta int32)
-//
-// The same filter over an edge between columns. The eight samples of a line
-// lie along a row and the sixteen lines down a column, so they are transposed
-// in and the four that change transposed back out.
 TEXT ·deblockLumaColAVX2(SB), NOSPLIT, $0-32
 	MOVQ pix+0(FP), DI
 	MOVQ stride+8(FP), SI
@@ -309,9 +301,6 @@ DATA transp4<>+0x00(SB)/8, $0x0d0905010c080400
 DATA transp4<>+0x08(SB)/8, $0x0f0b07030e0a0602
 GLOBL transp4<>(SB), RODATA|NOPTR, $16
 
-// CHROMA is 8.7.2.3 for chroma over eight lines. X0 to X3 hold p1, p0, q0 and
-// q1, and X1 and X2 come back filtered; X4 is alpha, X5 beta and X6 the tc of
-// each group, -1 to leave a group alone and -2 for bS four.
 #define CHROMA \
 	VPSUBW    X2, X1, X7    \
 	VPABSW    X7, X7        \
@@ -371,8 +360,6 @@ GLOBL transp4<>(SB), RODATA|NOPTR, $16
 	VPSHUFB      tcPairs<>(SB), X6, X6
 
 // func deblockChromaRowAVX2(pix *uint8, stride int, tc uint64, alpha, beta int32)
-//
-// 8.7.2.3 for chroma over the eight samples of one edge between rows.
 TEXT ·deblockChromaRowAVX2(SB), NOSPLIT, $0-32
 	MOVQ pix+0(FP), DI
 	MOVQ stride+8(FP), SI
@@ -401,9 +388,6 @@ TEXT ·deblockChromaRowAVX2(SB), NOSPLIT, $0-32
 	RET
 
 // func deblockChromaColAVX2(pix *uint8, stride int, tc uint64, alpha, beta int32)
-//
-// The same over an edge between columns, where the four samples of a line lie
-// along a row.
 TEXT ·deblockChromaColAVX2(SB), NOSPLIT, $0-32
 	MOVQ pix+0(FP), DI
 	MOVQ stride+8(FP), SI
@@ -499,9 +483,6 @@ DATA wfour<>+0x10(SB)/8, $0x0004000400040004
 DATA wfour<>+0x18(SB)/8, $0x0004000400040004
 GLOBL wfour<>(SB), RODATA|NOPTR, $32
 
-// STRONG is the bS four filter of 8.7.2.3 over sixteen lines. Y0 to Y7 hold p3
-// to q3 and Y1 to Y6 come back filtered; Y8 is alpha and Y9 beta, and both are
-// spent.
 #define STRONG \
 	VPSUBW    Y4, Y3, Y10                \
 	VPABSW    Y10, Y10                   \
@@ -595,9 +576,6 @@ GLOBL wfour<>(SB), RODATA|NOPTR, $32
 	VMOVDQU   X, addr
 
 // func deblockLumaRowStrongAVX2(pix *uint8, stride int, alpha, beta int32)
-//
-// The bS four filter of 8.7.2.3 over the sixteen samples of one edge between
-// rows.
 TEXT ·deblockLumaRowStrongAVX2(SB), NOSPLIT, $0-24
 	MOVQ pix+0(FP), DI
 	MOVQ stride+8(FP), SI
@@ -644,9 +622,6 @@ TEXT ·deblockLumaRowStrongAVX2(SB), NOSPLIT, $0-24
 	MOVQ       V, addr1
 
 // func deblockLumaColStrongAVX2(pix *uint8, stride int, alpha, beta int32)
-//
-// The bS four filter over an edge between columns, with all eight samples of a
-// line transposed in and back out; p3 and q3 go back unchanged.
 TEXT ·deblockLumaColStrongAVX2(SB), NOSPLIT, $0-24
 	MOVQ pix+0(FP), DI
 	MOVQ stride+8(FP), SI

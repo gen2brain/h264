@@ -35,29 +35,20 @@ type Picture struct {
 
 	fieldCoded bool
 
-	// pairCoded records that this picture addressed its macroblocks in pairs,
-	// which is where its motion field has to be read from.
 	pairCoded bool
 
 	fields [2]*Picture
 	views  [3]*Picture
 
-	// separate records that the three planes were coded independently, which
-	// 7.4.3 decodes as three monochrome pictures of the same size.
 	separate bool
 
 	pool *picPool
 
 	refs int32
 
-	// prog is how much of this picture a later one may read, shared by every
-	// view of it. It is nil when nothing decodes concurrently.
 	prog *progress
 }
 
-// plane is one colour plane of a picture coded with separate_colour_plane_flag,
-// which 7.4.3 decodes as a monochrome picture of its own. The view shares the
-// samples and takes its own third of the motion field.
 func (p *Picture) plane(id int) *Picture {
 	if v := p.views[id]; v != nil {
 		return v
@@ -105,7 +96,6 @@ func (p *Picture) buildViews() {
 	p.field(parBot).prog = p.prog
 }
 
-// field is one field of a frame, sharing its samples through a doubled stride.
 func (p *Picture) field(bottom int) *Picture {
 	if f := p.fields[bottom]; f != nil {
 		return f
@@ -194,8 +184,6 @@ type picGeom struct {
 	wide             bool
 }
 
-// colPlanes is how many motion fields the picture stores, which is one for
-// each independently coded colour plane.
 func (p *Picture) colPlanes() int {
 	if p.separate {
 		return 3

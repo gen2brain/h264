@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// mcSizes is every partition size 8.4.2.2 can ask a kernel for.
 var mcSizes = [][2]int{
 	{2, 2}, {2, 4}, {4, 2}, {4, 4}, {4, 8}, {8, 4}, {8, 8},
 	{8, 16}, {16, 8}, {16, 16}, {16, 4}, {4, 16}, {8, 2}, {2, 8},
@@ -21,7 +20,6 @@ func TestCombineWeights(t *testing.T) {
 		b[i] = uint8(rng.UintN(256))
 	}
 
-	// 8.4.2.3.2 written out per sample.
 	ref := func(x, y int32, w0, w1, o0, o1 int32, logWD uint32) int32 {
 		v := (x*w0 + y*w1 + 1<<logWD) >> (logWD + 1)
 
@@ -103,13 +101,10 @@ func TestMcCopyAsm(t *testing.T) {
 	}
 }
 
-// tapSizes is every luma partition size 8.4.2.2.1 can ask a tap kernel for.
 var tapSizes = [][2]int{
 	{4, 4}, {4, 8}, {8, 4}, {8, 8}, {8, 16}, {16, 8}, {16, 16}, {4, 16}, {16, 4},
 }
 
-// tapSource fills a reference with the pattern kind, the extremes chosen to
-// drive the six-tap past both ends of the range so the saturation is covered.
 func tapSource(dst []uint8, kind int, rng *rand.Rand) {
 	for i := range dst {
 		switch kind {
@@ -338,7 +333,6 @@ func TestMcTapHVAsm(t *testing.T) {
 	}
 }
 
-// chromaSizes is every chroma block size 8.4.2.2.2 can ask a kernel for.
 var chromaSizes = [][2]int{
 	{2, 2}, {2, 4}, {4, 2}, {4, 4}, {4, 8}, {8, 4}, {8, 8}, {2, 8}, {8, 2},
 }
@@ -535,7 +529,6 @@ func TestWideInterPrediction(t *testing.T) {
 	}
 }
 
-// combineWeightGo is 8.4.2.3 written out, the reference the kernel must match.
 func combineWeightGo(dst []uint8, off, stride int, a, b []uint8, w, h int, wt *biWeight) {
 	round := int32(1) << wt.logWD
 	offset := (wt.o0 + wt.o1 + 1) >> 1

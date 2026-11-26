@@ -3,10 +3,6 @@
 #include "textflag.h"
 
 // func combineAvg8RVV(dst *uint8, dstStride int, a, b *uint8, w, h int)
-//
-// The bi-prediction of 8.4.2.3 where the weights are equal and the offsets
-// zero, which is (a+b+1)>>1. The two predictions are packed w apart, so the
-// average runs over the whole block and only the stores go row by row.
 TEXT ·combineAvg8RVV(SB), NOSPLIT, $0-48
 	MOV dst+0(FP), X10
 	MOV dstStride+8(FP), X11

@@ -1,9 +1,5 @@
 package avc
 
-// cabacTables is Table 9-44 indexed by the whole state byte and Table 9-45 by
-// that byte and the decoded bin, beside the renormalisation count of 9.3.3.2.2
-// indexed by a whole codIRange. The three sit in one object so that assembly
-// reaches them from one base.
 type cabacTables struct {
 	lpsRange  [128][4]uint8
 	stateNext [256]uint8
@@ -101,7 +97,6 @@ func (c *cabac) bits(n int) uint32 {
 	return v
 }
 
-// pcmAlign and restart bracket the raw samples of an I_PCM macroblock.
 func (c *cabac) pcmAlign() {
 	if n := c.pos & 7; n != 0 {
 		c.pos += 8 - n

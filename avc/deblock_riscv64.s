@@ -101,9 +101,6 @@
 	SRAI $48, X12, X24
 
 // func deblockLumaRowRVV(pix *uint8, stride int, tc0 uint64, alpha, beta int32)
-//
-// The bS below four filter of 8.7.2.3 over the sixteen samples of one edge
-// between rows, whatever vector length the board has.
 TEXT ·deblockLumaRowRVV(SB), NOSPLIT, $0-32
 	MOV  pix+0(FP), X10
 	MOV  stride+8(FP), X11
@@ -168,9 +165,6 @@ rows:
 	RET
 
 // func deblockLumaColRVV(pix *uint8, stride int, tc0 uint64, alpha, beta int32)
-//
-// The same filter over an edge between columns, where one lane is one line and
-// the samples of a line lie along a row.
 TEXT ·deblockLumaColRVV(SB), NOSPLIT, $0-32
 	MOV  pix+0(FP), X10
 	MOV  stride+8(FP), X11
@@ -305,8 +299,6 @@ cols:
 	VMINVX    X30, V4, V4
 
 // func deblockChromaRowRVV(pix *uint8, stride int, tc uint64, alpha, beta int32)
-//
-// 8.7.2.3 for chroma over the eight samples of one edge between rows.
 TEXT ·deblockChromaRowRVV(SB), NOSPLIT, $0-32
 	MOV  pix+0(FP), X10
 	MOV  stride+8(FP), X11
@@ -359,8 +351,6 @@ crows:
 	RET
 
 // func deblockChromaColRVV(pix *uint8, stride int, tc uint64, alpha, beta int32)
-//
-// The same over an edge between columns.
 TEXT ·deblockChromaColRVV(SB), NOSPLIT, $0-32
 	MOV  pix+0(FP), X10
 	MOV  stride+8(FP), X11
@@ -507,8 +497,6 @@ ccols:
 	VMVVV     V20, V5
 
 // func deblockLumaRowStrongRVV(pix *uint8, stride int, alpha, beta int32)
-//
-// The bS four filter of 8.7.2.3 over one edge between rows.
 TEXT ·deblockLumaRowStrongRVV(SB), NOSPLIT, $0-24
 	MOV  pix+0(FP), X10
 	MOV  stride+8(FP), X11
@@ -577,8 +565,6 @@ srows:
 	RET
 
 // func deblockLumaColStrongRVV(pix *uint8, stride int, alpha, beta int32)
-//
-// The same over an edge between columns.
 TEXT ·deblockLumaColStrongRVV(SB), NOSPLIT, $0-24
 	MOV  pix+0(FP), X10
 	MOV  stride+8(FP), X11

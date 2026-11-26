@@ -74,10 +74,6 @@ func (c *getBits) bits(n int) uint32 {
 	return uint32(state >> (64 - n))
 }
 
-// zeros counts the leading zero bits, consumes them and the one that ends the
-// run, and reports how many there were. It is the prefix of both 9.2.2.1 and
-// ue(v), and the word the reader already holds gives it a bit at a time no
-// faster than sixty-four at a time.
 func (c *getBits) zeros(limit int) int {
 	n := 0
 

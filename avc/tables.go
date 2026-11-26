@@ -4,7 +4,6 @@ var zigzag4x4 = [16]uint8{
 	0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15,
 }
 
-// zigzag4x4Field and zigzag8x8Field are the field scans of Tables 8-13 and 8-14.
 var zigzag4x4Field = [16]uint8{
 	0, 4, 1, 8, 12, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15,
 }

@@ -25,8 +25,6 @@ func buildVLC(lens, codes []uint8, values []uint8, maxBits int) vlcTable {
 }
 
 func (t *vlcTable) read(c *getBits) (value int, ok bool) {
-	// The lookup and the consumption share one check on what the reader holds;
-	// peek and skip would each make their own, once per symbol of 9.2.
 	if t.bits > c.bitsLeft {
 		c.refill(t.bits)
 	}
@@ -180,7 +178,6 @@ func levelPrefix(c *getBits) int {
 	return c.zeros(32)
 }
 
-// residualBlockCAVLC is 9.2.
 func (d *Decoder) residualBlockCAVLC(c *getBits, b *coeffBlock, nC, maxCoeff int) error {
 	clear(b.level[:maxCoeff])
 
@@ -336,8 +333,6 @@ func abs32(v int32) int32 {
 	return v
 }
 
-// planeResidual holds the coefficients of one colour plane decoded by the luma
-// process, which 7.3.5.3 runs three times when ChromaArrayType is 3.
 type planeResidual struct {
 	dc   [16]int32
 	blk  [16][16]int32
@@ -488,7 +483,6 @@ func (d *Decoder) decodeSkip(addr int32, h *SliceHeader, qpY int32, known *neigh
 	d.decodePSkip(addr, &d.mbs[addr], qpY, known)
 }
 
-// inferField is the mb_field_decoding_flag inference of 7.4.4.
 func (d *Decoder) inferField(addr int32) bool {
 	d.mbs[addr].sliceID = d.sliceID
 
@@ -685,7 +679,6 @@ func (d *Decoder) decodeMacroblock(c *getBits, h *SliceHeader, addr int32, qpY *
 }
 
 func (d *Decoder) decodeIntraPredModes(c *getBits, addr int32, mb *mbInfo, n *neighbors) error {
-
 	switch mb.typ {
 	case mbTypeI4x4:
 		for blk := range 16 {
@@ -717,7 +710,6 @@ func (d *Decoder) decodeIntraPredModes(c *getBits, addr int32, mb *mbInfo, n *ne
 	return nil
 }
 
-// predIntraMode is 8.3.1.1.
 func (d *Decoder) predIntraMode(n *neighbors, addr int32, blk int) int {
 	x, y := int(blk4x4X[blk]), int(blk4x4Y[blk])
 
@@ -908,8 +900,6 @@ func (d *Decoder) neighborNZ(n *neighbors, addr int32, xN, yN, comp int) int {
 	return int(m.nz[comp*16+int(blk)])
 }
 
-// residualPlaneCAVLC is residual_luma of 7.3.5.3.1, which ChromaArrayType 3
-// runs for Cb and Cr as well.
 func (d *Decoder) residualPlaneCAVLC(c *getBits, n *neighbors, addr int32,
 	mb *mbInfo, res *planeResidual, comp int,
 ) error {
@@ -967,7 +957,6 @@ func (d *Decoder) residualPlaneCAVLC(c *getBits, n *neighbors, addr int32,
 }
 
 func (d *Decoder) decodeResidual(c *getBits, addr int32, mb *mbInfo, res *mbResidual, n *neighbors) error {
-
 	var b coeffBlock
 
 	res.reset()
@@ -1078,8 +1067,6 @@ func (d *Decoder) storeRefIdx(addr int32, x, y, w, h, list int, refIdx int8) {
 }
 
 func (d *Decoder) refIdent(idx int8, list int) int32 {
-	// Only a field macroblock pair needs the synthesised entry refEntry
-	// builds; everywhere else the identity is two fields of the list.
 	if d.mbaff && d.curField {
 		var tmp refPic
 

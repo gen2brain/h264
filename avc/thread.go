@@ -6,9 +6,6 @@ import (
 	"sync/atomic"
 )
 
-// progress is how much of a picture a later one may read. rows counts the luma
-// rows of the frame that 8.7 has finished, one count per field parity, so that
-// a picture coded as two fields publishes each of them on its own.
 type progress struct {
 	rows [2]atomic.Int64
 
@@ -27,8 +24,6 @@ func newProgress() *progress {
 	return p
 }
 
-// publish records that every row below rows is final for one parity, or for
-// both when the picture is coded as a frame.
 func (p *progress) publish(parity, rows int) {
 	p.raise(&p.rows, parity, rows)
 }
@@ -58,7 +53,6 @@ func raise(c *atomic.Int64, rows int) {
 	}
 }
 
-// await blocks until one parity has reached rows.
 func (p *progress) await(slot, rows int) {
 	p.awaitOn(&p.rows[slot], rows)
 }
@@ -80,10 +74,6 @@ func (p *progress) awaitOn(c *atomic.Int64, rows int) {
 	}
 }
 
-// waitRef blocks until a reference has filtered every row 8.4.2.2 is about to
-// read: the partition's own rows moved by the vector, plus the three the
-// six-tap filter reaches past them. Edge extension clamps the read to the
-// picture, so nothing has to be waited for beyond it.
 func (d *Decoder) waitRef(r *refPic, y, h int, mvy int16) {
 	if d.waiting {
 		d.awaitRef(r, y, h, mvy)
@@ -202,7 +192,6 @@ func (d *Decoder) waitCol(addr int32) {
 	}
 }
 
-// workers is how many pictures may decode at once. Zero means GOMAXPROCS.
 func (d *Decoder) workers() int {
 	if d.Threads == 0 {
 		return runtime.GOMAXPROCS(0)

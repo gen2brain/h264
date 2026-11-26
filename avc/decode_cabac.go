@@ -23,8 +23,6 @@ const (
 	ctxTransform8x8   = 399
 )
 
-// cbfCtxBase is Table 9-34's ctxIdxOffset plus Table 9-40's block category
-// offset, for each of the fourteen categories of Table 9-42.
 var cbfCtxBase = [14]int{
 	85, 89, 93, 97, 101,
 	1012,
@@ -32,8 +30,6 @@ var cbfCtxBase = [14]int{
 	472, 476, 480, 1020,
 }
 
-// planeBlockCat is Table 9-42 read by colour plane: the DC, the Intra_16x16 AC,
-// the 4x4 and the 8x8 category of each of the three planes.
 var planeBlockCat = [3][4]int{
 	{0, 1, 2, 5},
 	{6, 7, 8, 9},
@@ -172,7 +168,6 @@ func (d *Decoder) decodeSliceDataCABAC(nal NALUnit, h *SliceHeader) error {
 	}
 }
 
-// decodeSkipPair reconstructs a skipped top macroblock of a known pair.
 func (d *Decoder) decodeSkipPair(addr int32, h *SliceHeader, qpY int32) {
 	d.mbs[addr].field = d.curField
 
@@ -501,7 +496,6 @@ func (d *Decoder) decodeCBPLuma(ca *cabac, addr int32, n *neighbors) int {
 	return cbp
 }
 
-// cbpLumaCond reports whether the neighbouring 8x8 block carries coefficients.
 func (d *Decoder) cbpLumaCond(n *neighbors, addr int32, xN, yN, cbp int) bool {
 	a, blk := d.lumaBlockNeighbor(n, xN, yN)
 	if a == mbUnavailable {
@@ -804,7 +798,6 @@ func (d *Decoder) mvdCABAC(ca *cabac, n *neighbors, addr int32, x, y, curBlk, co
 	return int16(m)
 }
 
-// directPart is predModeEqualFlagN of 9.3.3.1.1.6 for the direct modes.
 func (d *Decoder) directPart(a int32, blk uint8) bool {
 	switch m := &d.mbs[a]; m.typ {
 	case mbTypeBSkip, mbTypeBDirect:
@@ -1027,8 +1020,6 @@ func (d *Decoder) cbfLuma(n *neighbors, mb *mbInfo, xN, yN, comp int, trans8x8 b
 	return d.cbfCond(a, mb.intra, func(m *mbInfo) bool { return m.nz[i] != 0 })
 }
 
-// cbfInc8x8 is 9.3.3.1.1.9 for categories 5, 9 and 13, whose neighbour carries
-// a transform block only if it too took the 8x8 transform.
 func (d *Decoder) cbfInc8x8(n *neighbors, mb *mbInfo, blk8, comp int) int {
 	x, y := int(blk8x8X[blk8]), int(blk8x8Y[blk8])
 
@@ -1076,8 +1067,6 @@ func (d *Decoder) cbfIncDC(n *neighbors, mb *mbInfo, bit uint8, i16 bool) int {
 	return get(n.a) + 2*get(n.b)
 }
 
-// chroma420DCScan is the identity; chroma422DCScan is the 2x4 inverse scan of
-// 8.5.11.1.
 var (
 	chroma420DCScan = [4]uint8{0, 1, 2, 3}
 	chroma422DCScan = [8]uint8{0, 2, 1, 4, 6, 3, 5, 7}
@@ -1091,9 +1080,6 @@ func (d *Decoder) chromaDCScan() []uint8 {
 	return chroma420DCScan[:]
 }
 
-// coeffInc and chromaDCInc are the ctxIdxInc of 9.3.3.1.3 for the scans whose
-// increment is the scanning position itself, chromaDCInc indexed by the shift
-// that turns that position into Min(i/NumC8x8, 2).
 var (
 	coeffInc    [63]uint8
 	chromaDCInc [3][63]uint8
@@ -1109,8 +1095,6 @@ func init() {
 	}
 }
 
-// significance is the significant_coeff_flag and last_significant_coeff_flag
-// loop of 9.3.2.3, returning the number of coefficients the block carries.
 func (c *cabac) significance(sig *[64]uint8, sigBase, lastBase int, sigTab, lastTab *[63]uint8,
 	maxCoeff int,
 ) int {
@@ -1130,7 +1114,6 @@ func (c *cabac) significance(sig *[64]uint8, sigBase, lastBase int, sigTab, last
 	return numCoeff
 }
 
-// residualCABAC is 9.3.2.3.
 func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCoeff int) {
 	sigBase := int(sigCoeffOffset[d.mbField][cat])
 	lastBase := int(lastCoeffOffset[d.mbField][cat])
@@ -1204,8 +1187,6 @@ func (d *Decoder) residualCABAC(ca *cabac, dst []int32, scan []uint8, cat, maxCo
 	}
 }
 
-// residualPlaneCABAC is residual_luma of 7.3.5.3.1, which ChromaArrayType 3
-// runs for Cb and Cr as well.
 func (d *Decoder) residualPlaneCABAC(ca *cabac, mb *mbInfo, n *neighbors,
 	res *planeResidual, comp int,
 ) {
@@ -1225,7 +1206,6 @@ func (d *Decoder) residualPlaneCABAC(ca *cabac, mb *mbInfo, n *neighbors,
 		}
 
 		if mb.trans8x8 {
-			// 7.3.5.3.3 sends this only when ChromaArrayType is 3.
 			if d.chromaArrayType == 3 &&
 				ca.decision(cbfCtxBase[cats[3]]+d.cbfInc8x8(n, mb, blk8, comp)) == 0 {
 				continue
@@ -1308,7 +1288,6 @@ func (d *Decoder) decodeResidualCABAC(ca *cabac, addr int32, mb *mbInfo, n *neig
 	return nil
 }
 
-// bMbTypeCABAC is the B slice branch of Table 9-37.
 func (d *Decoder) bMbTypeCABAC(ca *cabac, n *neighbors) (uint32, bool) {
 	inc := 0
 
@@ -1349,7 +1328,6 @@ func (d *Decoder) bMbTypeCABAC(ca *cabac, n *neighbors) (uint32, bool) {
 	return bits - 4, false
 }
 
-// bSubTypeCABAC is the B slice branch of Table 9-38.
 func (d *Decoder) bSubTypeCABAC(ca *cabac) uint8 {
 	if ca.decision(ctxSubMbTypeB+0) == 0 {
 		return 0

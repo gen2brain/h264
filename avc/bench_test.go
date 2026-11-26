@@ -9,10 +9,6 @@ import (
 	"testing"
 )
 
-// corpusStreams reads every bitstream under BENCH_CORPUS that this decoder
-// accepts. One clip is not a measurement: the fractional-position mix alone
-// varies by an order of magnitude between two streams of the same corpus, so a
-// kernel is judged against the whole set rather than against a favourite.
 func corpusStreams(b *testing.B) ([][]byte, int64) {
 	b.Helper()
 
@@ -68,8 +64,6 @@ func corpusStreams(b *testing.B) ([][]byte, int64) {
 	return streams, pixels
 }
 
-// benchPixels decodes one stream and reports its luma sample count, or an
-// error for a stream this decoder refuses or cannot read.
 func benchPixels(data []byte) (n int64, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -99,7 +93,6 @@ func benchPixels(data []byte) (n int64, err error) {
 	return n, nil
 }
 
-// BenchmarkCorpus is the measurement a SIMD change is judged by.
 func BenchmarkCorpus(b *testing.B) {
 	streams, pixels := corpusStreams(b)
 

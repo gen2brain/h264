@@ -3,8 +3,6 @@
 #include "textflag.h"
 
 // func mcCopy8NEON(dst *uint8, dstStride int, src *uint8, srcStride, w, h int)
-//
-// The integer-position case of 8.4.2.2.1. w is 2, 4, 8 or 16.
 TEXT ·mcCopy8NEON(SB), NOSPLIT, $0-48
 	MOVD dst+0(FP), R0
 	MOVD dstStride+8(FP), R1

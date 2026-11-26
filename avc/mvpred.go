@@ -1,6 +1,5 @@
 package avc
 
-// mvInfo is the motion of one 4x4 block in both directions.
 type mvInfo struct {
 	mv     [2][2]int16
 	refIdx [2]int8
@@ -23,7 +22,6 @@ func noRef() mvInfo {
 	return mvInfo{refIdx: [2]int8{-1, -1}}
 }
 
-// mvNeighbor is 8.4.1.3.2 for one neighbouring location.
 func (d *Decoder) mvNeighbor(m *mvInfo, n *neighbors, addr int32, xN, yN, curBlk int) bool {
 	if uint(xN) < 16 && uint(yN) < 16 {
 		blk := blk4x4Idx[yN/4][xN/4]
@@ -82,7 +80,6 @@ func (d *Decoder) mvNeighbor(m *mvInfo, n *neighbors, addr int32, xN, yN, curBlk
 	return true
 }
 
-// predMV is 8.4.1.3 for a partition of partW by partH at (x.
 func (d *Decoder) predMV(n *neighbors, addr int32, x, y, partW, partH int, refIdx int8, curBlk, list int) [2]int16 {
 	var na, nb, nc mvInfo
 
@@ -151,7 +148,6 @@ func medianMV(na, nb, nc *mvInfo, refIdx int8, list int) [2]int16 {
 	}
 }
 
-// skipMV is 8.4.1.1.
 func (d *Decoder) skipMV(n *neighbors, addr int32) [2]int16 {
 	var na, nb mvInfo
 
