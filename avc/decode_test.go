@@ -1583,3 +1583,67 @@ func FuzzDecode(f *testing.F) {
 		}
 	})
 }
+
+func TestReorderDepthBounded(t *testing.T) {
+	for _, n := range []uint32{0, 3, 16, 17, 1 << 31, 1<<32 - 1} {
+		s := &SPS{VUIPresent: true}
+		s.VUI.bitstreamRestriction = true
+		s.VUI.maxNumReorderFrames = n
+
+		var d Decoder
+
+		d.activeSPS = s
+
+		if got, want := d.holdBack(), int(min(n, 16)); got != want {
+			t.Errorf("max_num_reorder_frames %d: holding back %d pictures, want %d", n, got, want)
+		}
+	}
+}
+
+func TestReferenceCapacity(t *testing.T) {
+	entry := func(id, frameNum int32, status int) dpbEntry {
+		e := dpbEntry{id: id, frameNumWrap: frameNum, longIdx: id}
+		e.mark(status, false, 0)
+
+		return e
+	}
+
+	ids := func(b *dpb) []int32 {
+		var out []int32
+
+		for i := range b.entries {
+			out = append(out, b.entries[i].id)
+		}
+
+		return out
+	}
+
+	cases := []struct {
+		name    string
+		entries []dpbEntry
+		keep    int32
+		want    []int32
+	}{
+		{"within capacity", []dpbEntry{entry(1, 4, refShortTerm), entry(2, 5, refLongTerm)}, 2, []int32{1, 2}},
+		{"oldest short-term goes first", []dpbEntry{
+			entry(1, 9, refShortTerm), entry(2, 3, refShortTerm), entry(3, 0, refLongTerm), entry(4, 10, refShortTerm),
+		}, 4, []int32{3, 4}},
+		{"then the oldest long-term", []dpbEntry{
+			entry(1, 0, refLongTerm), entry(2, 0, refLongTerm), entry(3, 0, refLongTerm), entry(4, 0, refLongTerm),
+		}, 4, []int32{3, 4}},
+		{"the current picture stays", []dpbEntry{
+			entry(1, 0, refShortTerm), entry(2, 7, refShortTerm), entry(3, 8, refShortTerm),
+		}, 1, []int32{1, 3}},
+	}
+
+	for _, c := range cases {
+		b := dpb{entries: c.entries, maxRefFrames: 2}
+
+		b.trim(c.keep)
+		b.sweep()
+
+		if got := ids(&b); !slices.Equal(got, c.want) {
+			t.Errorf("%s: entries %v, want %v", c.name, got, c.want)
+		}
+	}
+}

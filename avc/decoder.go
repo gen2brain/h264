@@ -1295,12 +1295,13 @@ func (d *Decoder) markCurrent(h *SliceHeader, frame *Picture,
 		d.buf.entries = append(d.buf.entries, *cur)
 	}
 
+	d.buf.trim(cur.id)
 	d.buf.sweep()
 }
 
 func (d *Decoder) maxReorder() int {
 	if s := d.activeSPS; s != nil && s.VUIPresent && s.VUI.bitstreamRestriction {
-		return int(s.VUI.maxNumReorderFrames)
+		return int(min(s.VUI.maxNumReorderFrames, 16))
 	}
 
 	return 16

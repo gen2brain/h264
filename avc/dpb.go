@@ -537,6 +537,10 @@ func (b *dpb) modifyList(list []refPic, mods []refPicListModification, num int,
 	refIdx := 0
 
 	for _, m := range mods {
+		if refIdx >= num {
+			return list, errInvalidf("more than %d reference list modifications", num)
+		}
+
 		switch m.idc {
 		case 0, 1:
 			diff := int32(m.val) + 1
@@ -689,6 +693,48 @@ func (b *dpb) drop(i int) {
 
 	b.entries[i].pic.release()
 	b.entries = append(b.entries[:i], b.entries[i+1:]...)
+}
+
+func (b *dpb) trim(keep int32) {
+	for {
+		n, victim := 0, -1
+
+		for i := range b.entries {
+			e := &b.entries[i]
+			if !e.marked() {
+				continue
+			}
+
+			n++
+
+			if e.id == keep {
+				continue
+			}
+
+			if victim < 0 {
+				victim = i
+
+				continue
+			}
+
+			v := &b.entries[victim]
+
+			switch short, vShort := !e.has(refLongTerm), !v.has(refLongTerm); {
+			case short != vShort:
+				if short {
+					victim = i
+				}
+			case short && e.frameNumWrap < v.frameNumWrap, !short && e.id < v.id:
+				victim = i
+			}
+		}
+
+		if n <= b.maxRefFrames || victim < 0 {
+			return
+		}
+
+		b.entries[victim].mark(refUnused, false, 0)
+	}
 }
 
 func (b *dpb) sweep() {

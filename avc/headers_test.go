@@ -3,11 +3,13 @@ package avc
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -788,4 +790,34 @@ func FuzzHeaders(f *testing.F) {
 			ParseSliceHeader(rbsp, nal, sps, pps)
 		}
 	})
+}
+
+func TestSliceGroupMapNeedsItsBits(t *testing.T) {
+	var w bitWriter
+
+	w.ue(0)
+	w.ue(0)
+	w.bits(0, 2)
+	w.ue(1)
+	w.ue(6)
+	w.ue(1 << 22)
+	w.stop()
+
+	if _, err := ParsePPS(w.buf, nil); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a slice group map without its entries: %v", err)
+	}
+
+	var m0, m1 runtime.MemStats
+
+	runtime.ReadMemStats(&m0)
+
+	for range 16 {
+		ParsePPS(w.buf, nil)
+	}
+
+	runtime.ReadMemStats(&m1)
+
+	if grown := m1.TotalAlloc - m0.TotalAlloc; grown > 1<<20 {
+		t.Fatalf("%d bytes allocated for 16 truncated parameter sets", grown)
+	}
 }

@@ -162,13 +162,14 @@ func (p *PPS) parseSliceGroupMap(c *getBits) error {
 		p.SliceGroupChangeRateMinus1 = c.ue()
 	case 6:
 		n := c.ue()
-		if n > 1<<22 {
-			return errInvalidf("pic_size_in_map_units_minus1 %d", n)
-		}
 
 		width := 0
 		for 1<<width < int(p.NumSliceGroupsMinus1)+1 {
 			width++
+		}
+
+		if n > 1<<22 || (int(n)+1)*width > len(c.data)*8-c.pos() {
+			return errInvalidf("pic_size_in_map_units_minus1 %d", n)
 		}
 
 		p.SliceGroupID = make([]uint32, n+1)
