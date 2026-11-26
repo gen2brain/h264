@@ -401,7 +401,8 @@ func (d *Decoder) init() {
 
 }
 
-// DecodeNAL feeds one NAL unit and returns the pictures it completes.
+// DecodeNAL feeds one NAL unit and returns the pictures it completes, in display order, in a
+// slice the next call reuses. An error leaves the decoder usable, and pictures may come with it.
 func (d *Decoder) DecodeNAL(nal NALUnit) ([]*Picture, error) {
 	d.init()
 

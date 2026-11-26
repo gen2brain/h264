@@ -10,17 +10,22 @@ type pixel interface{ ~uint8 | ~uint16 }
 // Picture is one decoded picture. Planes hold either 8-bit or 16-bit samples
 // depending on the bit depth, with Stride in samples.
 type Picture struct {
+	// Width and Height are the coded size, a multiple of 16.
 	Width, Height int
 
-	// CropW and CropH are the dimensions after the cropping rectangle.
+	// CropX, CropY, CropW and CropH are the cropping rectangle of 7.4.2.1.1.
 	CropX, CropY int
 	CropW, CropH int
 
+	// ChromaFormat is 0 for monochrome, 1 for 4:2:0, 2 for 4:2:2 and 3 for 4:4:4.
 	ChromaFormat int
 
+	// BitDepth and BitDepthC are the luma and chroma bit depths; above 8 the samples are in
+	// Y16, Cb16 and Cr16.
 	BitDepth  int
 	BitDepthC int
 
+	// POC is the picture order count.
 	POC int
 
 	Y, Cb, Cr       []uint8
