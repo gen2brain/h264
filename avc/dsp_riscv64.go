@@ -58,6 +58,9 @@ func mcLinear8RVV(dst *uint8, dstStride int, src *uint8, srcStride, step, w, h, 
 func combineAvg8RVV(dst *uint8, dstStride int, a, b *uint8, w, h int)
 
 //go:noescape
+func combineAvg16RVV(dst *uint16, dstStride int, a, b *uint16, w, h int)
+
+//go:noescape
 func significanceRISCV64(c *cabac, sig *[64]uint8, sigBase, lastBase int,
 	sigTab, lastTab *[63]uint8, maxCoeff int) int
 
@@ -101,6 +104,7 @@ func dspInit() {
 	mcLinearAsm = mcLinear8RVV
 
 	combineAvgAsm = combineAvg8RVV
+	combineAvg16Asm = combineAvg16RVV
 
 	deblockLumaRowAsm = deblockLumaRowRVV
 	deblockLumaColAsm = deblockLumaColRVV

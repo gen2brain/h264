@@ -653,3 +653,49 @@ func TestMcCopy16Asm(t *testing.T) {
 		}
 	}
 }
+
+func TestCombineAvg16Asm(t *testing.T) {
+	k := combineAvg16Asm
+	if k == nil {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(7, 8))
+
+	const stride = 40
+
+	for _, s := range mcSizes {
+		w, h := s[0], s[1]
+
+		for range 50 {
+			var a, b [256]uint16
+
+			for i := range a {
+				a[i] = uint16(rng.UintN(1 << 16))
+				b[i] = uint16(rng.UintN(1 << 16))
+			}
+
+			want := make([]uint16, stride*20)
+			got := make([]uint16, stride*20)
+
+			for i := range want {
+				want[i] = 0xa5a5
+				got[i] = 0xa5a5
+			}
+
+			for j := range h {
+				for i := range w {
+					want[stride+3+j*stride+i] = uint16((uint32(a[j*w+i]) + uint32(b[j*w+i]) + 1) >> 1)
+				}
+			}
+
+			k(&got[stride+3], stride, &a[0], &b[0], w, h)
+
+			for i := range want {
+				if want[i] != got[i] {
+					t.Fatalf("%dx%d: sample %d is %d, want %d", w, h, i, got[i], want[i])
+				}
+			}
+		}
+	}
+}

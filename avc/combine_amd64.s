@@ -140,3 +140,81 @@ v16:
 
 	VZEROUPPER
 	RET
+
+// func combineAvg16SSE(dst *uint16, dstStride int, a, b *uint16, w, h int)
+TEXT ·combineAvg16SSE(SB), NOSPLIT, $0-48
+	MOVQ dst+0(FP), DI
+	MOVQ dstStride+8(FP), R10
+	MOVQ a+16(FP), SI
+	MOVQ b+24(FP), DX
+	MOVQ w+32(FP), R8
+	MOVQ h+40(FP), R9
+
+	SHLQ $1, R10
+
+	CMPQ R8, $16
+	JEQ  a16
+	CMPQ R8, $8
+	JEQ  a8
+	CMPQ R8, $4
+	JEQ  a4
+
+a2:
+	MOVL  (SI), X0
+	MOVL  (DX), X1
+	PAVGW X1, X0
+	MOVL  X0, (DI)
+
+	ADDQ $4, SI
+	ADDQ $4, DX
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  a2
+
+	RET
+
+a4:
+	MOVQ  (SI), X0
+	MOVQ  (DX), X1
+	PAVGW X1, X0
+	MOVQ  X0, (DI)
+
+	ADDQ $8, SI
+	ADDQ $8, DX
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  a4
+
+	RET
+
+a8:
+	MOVOU (SI), X0
+	MOVOU (DX), X1
+	PAVGW X1, X0
+	MOVOU X0, (DI)
+
+	ADDQ $16, SI
+	ADDQ $16, DX
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  a8
+
+	RET
+
+a16:
+	MOVOU (SI), X0
+	MOVOU 16(SI), X2
+	MOVOU (DX), X1
+	MOVOU 16(DX), X3
+	PAVGW X1, X0
+	PAVGW X3, X2
+	MOVOU X0, (DI)
+	MOVOU X2, 16(DI)
+
+	ADDQ $32, SI
+	ADDQ $32, DX
+	ADDQ R10, DI
+	DECQ R9
+	JNZ  a16
+
+	RET

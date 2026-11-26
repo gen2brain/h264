@@ -597,6 +597,24 @@ func combineAvg(dst []uint8, off, stride int, a, b []uint8, w, h int) {
 	}
 }
 
+func combineAvgWide(dst []uint16, stride int, a, b *[256]uint16, w, h int) {
+	if combineAvg16Asm != nil {
+		combineAvg16Asm(&dst[0], stride, &a[0], &b[0], w, h)
+
+		return
+	}
+
+	for j := range h {
+		row := dst[j*stride : j*stride+w]
+		ra := a[j*w : j*w+w]
+		rb := b[j*w : j*w+w]
+
+		for i := range row {
+			row[i] = uint16((uint32(ra[i]) + uint32(rb[i]) + 1) >> 1)
+		}
+	}
+}
+
 // biWeight is the weighting 8.4.2.3 gives a bi-predicted partition.
 type biWeight struct {
 	w0, w1, o0, o1 int32
@@ -645,6 +663,12 @@ func combineWide(dst []uint16, stride int, a, b *[256]uint16, w, h int, wt *biWe
 	round := int32(1) << wt.logWD
 	offset := (wt.o0 + wt.o1 + 1) >> 1
 	shift := wt.logWD + 1
+
+	if wt.w0 == round && wt.w1 == round && offset == 0 {
+		combineAvgWide(dst, stride, a, b, w, h)
+
+		return
+	}
 	for j := range h {
 		for i := range w {
 			v := (int32(a[j*w+i])*wt.w0 + int32(b[j*w+i])*wt.w1 + round) >> shift
