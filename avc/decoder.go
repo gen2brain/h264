@@ -231,6 +231,9 @@ type stream struct {
 	last     sliceKey
 	haveLast bool
 
+	shape     seqShape
+	haveShape bool
+
 	pending       *Picture
 	pendingParity int
 	pendingNum    int32
@@ -255,6 +258,9 @@ type stream struct {
 type frameDecoder struct {
 	activeSPS *SPS
 	activePPS *PPS
+
+	builtSPS *SPS
+	builtPPS *PPS
 
 	chromaArrayType       uint32
 	subWidthC, subHeightC int
@@ -480,8 +486,29 @@ func peekSlicePicID(rbsp []byte) uint32 {
 	return c.ue()
 }
 
+type seqShape struct {
+	mbWidth, mbHeight    uint32
+	chromaFormat         uint32
+	bitDepthY, bitDepthC uint32
+	separate, interlaced bool
+}
+
+func shapeOf(s *SPS) seqShape {
+	return seqShape{
+		mbWidth:      s.PicWidthInMbs(),
+		mbHeight:     s.FrameHeightInMbs(),
+		chromaFormat: s.ChromaFormatIDC,
+		bitDepthY:    s.BitDepthY(),
+		bitDepthC:    s.BitDepthC(),
+		separate:     s.SeparateColourPlane,
+		interlaced:   !s.FrameMbsOnly,
+	}
+}
+
 func (d *Decoder) activate(s *SPS, p *PPS) error {
-	if d.activeSPS == s && d.activePPS == p {
+	if d.builtSPS == s && d.builtPPS == p {
+		d.activeSPS, d.activePPS = s, p
+
 		return nil
 	}
 
@@ -500,6 +527,8 @@ func (d *Decoder) activate(s *SPS, p *PPS) error {
 	}
 
 	d.activeSPS, d.activePPS = s, p
+	d.builtSPS, d.builtPPS = s, p
+	d.shape, d.haveShape = shapeOf(s), true
 	d.chromaArrayType = s.ChromaArrayType()
 	d.subWidthC, d.subHeightC = int(s.SubWidthC()), int(s.SubHeightC())
 	d.subWShift, d.subHShift = uint(d.subWidthC-1), uint(d.subHeightC-1)
@@ -584,6 +613,12 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 		start = d.planesSeen&(1<<h.ColourPlaneID) != 0
 	}
 
+	reshaped := d.haveShape && shapeOf(sps) != d.shape
+
+	if !start && reshaped {
+		return errInvalidf("sequence parameters changed inside a picture")
+	}
+
 	d.last, d.haveLast = key, true
 
 	if start {
@@ -591,7 +626,7 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 			return err
 		}
 
-		if idr {
+		if idr || reshaped {
 			d.dropPending()
 			d.drain()
 			d.buf.reset()

@@ -1564,6 +1564,26 @@ func FuzzDecode(f *testing.F) {
 		f.Add(data)
 	}
 
+	for _, pair := range [][2]string{
+		{"p_cavlc.264", "i422_inter.264"},
+		{"i444_inter.264", "p_cabac.264"},
+		{"gray_inter.264", "mbaff_frame_p.264"},
+		{"paff_mbaff_b.264", "deep_10bit.264"},
+	} {
+		var joined []byte
+
+		for _, name := range pair {
+			data, err := os.ReadFile(filepath.Join("testdata", name))
+			if err != nil {
+				f.Fatal(err)
+			}
+
+			joined = append(joined, data...)
+		}
+
+		f.Add(joined)
+	}
+
 	f.Fuzz(func(t *testing.T, data []byte) {
 		serial := fuzzDecode(data, 1)
 
@@ -1644,6 +1664,158 @@ func TestReferenceCapacity(t *testing.T) {
 
 		if got := ids(&b); !slices.Equal(got, c.want) {
 			t.Errorf("%s: entries %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestSequenceChangeDropsReferences(t *testing.T) {
+	pairs := [][2]string{
+		{"p_cavlc.264", "i422_inter.264"},
+		{"i422_inter.264", "p_cabac.264"},
+		{"i444_inter.264", "p_cavlc.264"},
+		{"p_cabac.264", "i444_inter.264"},
+		{"gray_inter.264", "p_cavlc.264"},
+		{"p_cabac.264", "gray_inter.264"},
+		{"deep_10bit.264", "p_cabac.264"},
+		{"mbaff_frame_p.264", "p_cabac.264"},
+	}
+
+	for _, pair := range pairs {
+		t.Run(pair[0]+"+"+pair[1], func(t *testing.T) {
+			var streams [2][]NALUnit
+
+			for i, name := range pair {
+				data, err := os.ReadFile(filepath.Join("testdata", name))
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				streams[i] = SplitAnnexB(data)
+			}
+
+			var (
+				spliced []NALUnit
+				inter   int
+				sps     *SPS
+			)
+
+			for _, n := range streams[0] {
+				spliced = append(spliced, n)
+
+				if n.Type == NALSlice {
+					break
+				}
+			}
+
+			from := len(spliced)
+
+			for _, n := range streams[1] {
+				switch n.Type {
+				case NALSPS:
+					var err error
+
+					if sps, err = ParseSPS(n.RBSP); err != nil {
+						t.Fatal(err)
+					}
+				case NALPPS:
+				case NALSlice:
+					inter++
+				default:
+					continue
+				}
+
+				spliced = append(spliced, n)
+			}
+
+			if inter == 0 {
+				t.Fatal("the second stream has no inter slices")
+			}
+
+			for _, threads := range []int{1, 4} {
+				d := Decoder{Threads: threads}
+
+				started := 0
+
+				for i, n := range spliced {
+					_, err := d.DecodeNAL(n)
+
+					if i < from || n.Type != NALSlice {
+						continue
+					}
+
+					if threads == 1 && i == from+2 && !errors.Is(err, ErrInvalid) {
+						t.Fatalf("the first slice of the new sequence found references: %v", err)
+					}
+
+					fits := func(p *Picture) bool {
+						return p.Width == int(sps.PicWidthInMbs())*16 && p.Height == int(sps.FrameHeightInMbs())*16 &&
+							p.BitDepth == int(sps.BitDepthY()) && p.ChromaFormat == int(sps.ChromaArrayType())
+					}
+
+					if d.curFrame == nil || !fits(d.curFrame) {
+						continue
+					}
+
+					started++
+
+					for k := range d.buf.entries {
+						p := d.buf.entries[k].pic
+						if p == nil {
+							continue
+						}
+
+						if !fits(p) {
+							t.Fatalf("NAL %d: a %dx%d reference, format %d at %d bits, survives the sequence change",
+								i, p.Width, p.Height, p.ChromaFormat, p.BitDepth)
+						}
+					}
+				}
+
+				d.Flush()
+
+				if started == 0 {
+					t.Fatalf("%d threads: no picture of the new sequence was started", threads)
+				}
+			}
+
+			if a, b := decodePastErrors(spliced, 1, false), decodePastErrors(spliced, 4, false); !bytes.Equal(a, b) {
+				t.Fatalf("threaded output differs from serial at byte %d", firstDiff(b, a))
+			}
+		})
+	}
+}
+
+func TestSequenceChangeInsidePicture(t *testing.T) {
+	for _, name := range []string{"slices4.264", "slices4_cavlc.264"} {
+		data, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		nals := SplitAnnexB(data)
+		first := slices.IndexFunc(nals, func(n NALUnit) bool { return n.Type.IsVCL() })
+
+		for _, threads := range []int{1, 4} {
+			d := Decoder{Threads: threads}
+
+			for i, n := range nals {
+				if i == first+1 {
+					for id, s := range d.sps {
+						wider := *s
+						wider.PicWidthInMbsMinus1++
+
+						d.sps[id] = &wider
+					}
+				}
+
+				_, err := d.DecodeNAL(n)
+
+				if i == first+1 && !errors.Is(err, ErrInvalid) {
+					t.Fatalf("%s, %d threads: a slice under new sequence parameters continued the picture: %v", name, threads, err)
+				}
+			}
+
+			d.Flush()
 		}
 	}
 }
