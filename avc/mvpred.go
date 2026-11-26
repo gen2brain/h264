@@ -7,6 +7,10 @@ type mvInfo struct {
 	ref    [2]int32
 }
 
+func (m *mvInfo) equal(o *mvInfo) bool {
+	return m.mv[0] == o.mv[0] && m.mv[1] == o.mv[1] && m.refIdx == o.refIdx && m.ref == o.ref
+}
+
 func median(a, b, c int16) int16 {
 	return a + b + c - min(a, min(b, c)) - max(a, max(b, c))
 }

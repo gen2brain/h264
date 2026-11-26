@@ -336,6 +336,9 @@ type frameDecoder struct {
 	badRef  bool
 	waiting bool
 
+	inner    [2]edgeParams
+	innerSet bool
+
 	bufs frameBufs
 }
 

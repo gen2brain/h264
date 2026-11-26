@@ -77,6 +77,10 @@ func (d *Decoder) boundaryStrength(pAddr, qAddr int32, p, q *mbInfo, pBlk, qBlk 
 
 // motionStrength is the last clause of 8.7.2.1.
 func motionStrength(p, q *mvInfo, vlimit int32) int32 {
+	if p.equal(q) {
+		return 0
+	}
+
 	np, nq := 0, 0
 
 	for l := range 2 {
@@ -794,19 +798,76 @@ func (d *Decoder) deblockMB(addr int32, sp *sliceParams) {
 	mb := &d.mbs[addr]
 	lay := d.layout(addr)
 
-	n := d.neighborsFor(addr, true)
+	n := d.deblockNeighbors(addr)
 
-	inner := [2]edgeParams{
-		d.edgeParamsFor(addr, addr, sp, 0),
-		d.edgeParamsFor(addr, addr, sp, 1),
-	}
+	d.innerSet = false
 
 	chroma := d.cur.WidthC != 0
 
+	coded := codedMask(mb)
+
 	d.deblockLeftEdge(addr, mb, lay, &n, sp, chroma)
-	d.deblockInner(addr, mb, lay, &inner, chroma, true)
+	d.deblockInner(addr, mb, lay, sp, coded, chroma, true)
 	d.deblockTopEdge(addr, mb, lay, &n, sp, chroma)
-	d.deblockInner(addr, mb, lay, &inner, chroma, false)
+	d.deblockInner(addr, mb, lay, sp, coded, chroma, false)
+}
+
+func codedMask(mb *mbInfo) uint16 {
+	var coded uint16
+
+	if mb.intra || mb.cbpLuma == 0 {
+		return 0
+	}
+
+	for y := range 4 {
+		for x := range 4 {
+			if mb.coded(blk4x4Idx[y][x]) {
+				coded |= 1 << (y*4 + x)
+			}
+		}
+	}
+
+	return coded
+}
+
+func (d *Decoder) deblockNeighbors(addr int32) neighbors {
+	if d.mbaff {
+		return d.neighborsFor(addr, true)
+	}
+
+	n := neighbors{
+		deblock: true,
+		a:       mbUnavailable, b: mbUnavailable, c: mbUnavailable, d: mbUnavailable,
+		pa: mbUnavailable, pb: mbUnavailable, pc: mbUnavailable, pd: mbUnavailable,
+		addr: addr,
+	}
+
+	if d.mbPos[addr].col != 0 {
+		n.a = addr - 1
+	}
+
+	if addr >= d.mbWidth {
+		n.b = addr - d.mbWidth
+	}
+
+	return n
+}
+
+func (d *Decoder) innerParams(addr int32, sp *sliceParams) *[2]edgeParams {
+	if !d.innerSet {
+		d.inner = [2]edgeParams{d.edgeParamsFor(addr, addr, sp, 0), d.edgeParamsFor(addr, addr, sp, 1)}
+		d.innerSet = true
+	}
+
+	return &d.inner
+}
+
+func (d *Decoder) edgePair(pAddr, qAddr int32, sp *sliceParams) [2]edgeParams {
+	if d.mbs[pAddr].qpY == d.mbs[qAddr].qpY {
+		return *d.innerParams(qAddr, sp)
+	}
+
+	return [2]edgeParams{d.edgeParamsFor(pAddr, qAddr, sp, 0), d.edgeParamsFor(pAddr, qAddr, sp, 1)}
 }
 
 // uniformMotion reports a macroblock coded as one inter partition.
@@ -820,7 +881,7 @@ func uniformMotion(mb *mbInfo) bool {
 }
 
 // deblockInner filters the internal edges of 8.7.1.
-func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, e *[2]edgeParams,
+func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, sp *sliceParams, coded uint16,
 	chroma, vertical bool,
 ) {
 	if mb.cbpLuma == 0 && uniformMotion(mb) {
@@ -846,6 +907,13 @@ func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, e *[2]edgeP
 		shift = d.subHShift
 	}
 
+	uniform := uniformMotion(mb)
+
+	limit := int32(4)
+	if d.fieldPic || mb.field {
+		limit = 2
+	}
+
 	for edge := 4; edge <= 12; edge += 4 {
 		luma := !mb.trans8x8 || edge == 8
 		chromaEdge := chroma && edge&(4<<shift-1) == 0
@@ -859,18 +927,29 @@ func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, e *[2]edgeP
 		var any int32
 
 		for g := range 4 {
-			pBlk, qBlk := blk4x4Idx[g][edge/4-1], blk4x4Idx[g][edge/4]
+			pRow, pCol, qRow, qCol := g, edge/4-1, g, edge/4
 			if !vertical {
-				pBlk, qBlk = blk4x4Idx[edge/4-1][g], blk4x4Idx[edge/4][g]
+				pRow, pCol, qRow, qCol = edge/4-1, g, edge/4, g
 			}
 
-			bs[g] = d.boundaryStrength(addr, addr, mb, mb, pBlk, qBlk, false, vertical)
+			switch {
+			case mb.intra:
+				bs[g] = 3
+			case coded>>(pRow*4+pCol)&1|coded>>(qRow*4+qCol)&1 != 0:
+				bs[g] = 2
+			case uniform:
+			default:
+				bs[g] = motionStrength(d.mvAt(addr, blk4x4Idx[pRow][pCol]), d.mvAt(addr, blk4x4Idx[qRow][qCol]), limit)
+			}
+
 			any |= bs[g]
 		}
 
 		if any == 0 {
 			continue
 		}
+
+		e := d.innerParams(addr, sp)
 
 		if luma {
 			o := base + edge
@@ -929,7 +1008,11 @@ func (d *Decoder) deblockLeftEdge(addr int32, mb *mbInfo, lay mbLayout, n *neigh
 		return
 	}
 
-	a, _, _ := d.loc(n, -1, 0, 16, 16)
+	a := n.a
+	if d.mbaff {
+		a, _, _ = d.loc(n, -1, 0, 16, 16)
+	}
+
 	if a == mbUnavailable || d.deblockAcross(sp, addr, a) {
 		return
 	}
@@ -938,11 +1021,6 @@ func (d *Decoder) deblockLeftEdge(addr int32, mb *mbInfo, lay mbLayout, n *neigh
 
 	q, pp := lay.pic, pLay.pic
 	pmb := &d.mbs[a]
-
-	e := [2]edgeParams{
-		d.edgeParamsFor(a, addr, sp, 0),
-		d.edgeParamsFor(a, addr, sp, 1),
-	}
 
 	qBase := lay.y*q.StrideY + lay.x
 	pBase := pLay.y*pp.StrideY + pLay.x + 15
@@ -965,6 +1043,8 @@ func (d *Decoder) deblockLeftEdge(addr int32, mb *mbInfo, lay mbLayout, n *neigh
 	if any == 0 {
 		return
 	}
+
+	e := d.edgePair(a, addr, sp)
 
 	if pp != q || pBase != qBase-1 || pc != qc-1 {
 		d.deblockLeftLines(&bs, pLay, lay, &e, chroma)
@@ -1098,7 +1178,11 @@ func (d *Decoder) deblockTopEdge(addr int32, mb *mbInfo, lay mbLayout, n *neighb
 		return
 	}
 
-	a, _, _ := d.loc(n, 0, -1, 16, 16)
+	a := n.b
+	if d.mbaff {
+		a, _, _ = d.loc(n, 0, -1, 16, 16)
+	}
+
 	if a == mbUnavailable || d.deblockAcross(sp, addr, a) {
 		return
 	}
@@ -1118,11 +1202,6 @@ func (d *Decoder) deblockAgainst(addr int32, mb *mbInfo, pAddr int32, pLay, qLay
 ) {
 	pp, q := pLay.pic, qLay.pic
 	pmb := &d.mbs[pAddr]
-
-	e := [2]edgeParams{
-		d.edgeParamsFor(pAddr, addr, sp, 0),
-		d.edgeParamsFor(pAddr, addr, sp, 1),
-	}
 
 	pBase := (pLay.y+15)*pp.StrideY + pLay.x
 	qBase := qLay.y*q.StrideY + qLay.x
@@ -1146,6 +1225,8 @@ func (d *Decoder) deblockAgainst(addr int32, mb *mbInfo, pAddr int32, pLay, qLay
 	if any == 0 {
 		return
 	}
+
+	e := d.edgePair(pAddr, addr, sp)
 
 	if pp == q {
 		filterLumaEdge(q.Y, qBase, -q.StrideY, 1, &bs, &e[0])
