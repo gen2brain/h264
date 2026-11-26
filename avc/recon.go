@@ -329,7 +329,7 @@ func reconstruct[P pixel](d *Decoder, n *neighbors, addr int32, lay mbLayout, mb
 			l, qp, maxVal = d.layout(addr), d.planeQP(qpY, comp), d.maxC
 		}
 
-		reconPlane(d, n, addr, l, mb, res.plane(comp), qp, maxVal, samples[comp])
+		reconPlane(d, n, addr, l, mb, res.plane(comp), comp, qp, maxVal, samples[comp])
 	}
 
 	d.plane, d.cur = base, cur
@@ -357,7 +357,7 @@ func (d *Decoder) planeQP(qpY int32, comp int) int32 {
 }
 
 func reconPlane[P pixel](d *Decoder, n *neighbors, addr int32, lay mbLayout,
-	mb *mbInfo, res *planeResidual, qp, maxVal int32, y []P,
+	mb *mbInfo, res *planeResidual, comp int, qp, maxVal int32, y []P,
 ) {
 	switch mb.typ {
 	case mbTypeI16x16:
@@ -367,7 +367,7 @@ func reconPlane[P pixel](d *Decoder, n *neighbors, addr int32, lay mbLayout,
 	case mbTypeI4x4:
 		reconI4x4(d, n, lay, mb, res, qp, maxVal, y)
 	default:
-		reconInter(d, lay, mb, res, qp, maxVal, y)
+		reconInter(d, lay, mb, res, comp, qp, maxVal, y)
 	}
 }
 
@@ -977,7 +977,7 @@ func (d *Decoder) weightsFor(list int) []predWeight {
 	return d.weightL0
 }
 
-func reconInter[P pixel](d *Decoder, lay mbLayout, mb *mbInfo, res *planeResidual, qpY, maxVal int32, y []P) {
+func reconInter[P pixel](d *Decoder, lay mbLayout, mb *mbInfo, res *planeResidual, comp int, qpY, maxVal int32, y []P) {
 	p := lay.pic
 	px, py := lay.x, lay.y
 	scale := &d.scale.l4[3+d.plane][qpY%6]
@@ -1005,11 +1005,22 @@ func reconInter[P pixel](d *Decoder, lay mbLayout, mb *mbInfo, res *planeResidua
 		for k := range 4 {
 			blk := blk8*4 + k
 
+			nz := mb.nz[comp*16+blk]
+			if nz == 0 {
+				continue
+			}
+
 			b := res.blk[blk]
 
 			dequant4x4(&b, scale, qpY)
 			x := px + int(blk4x4X[blk])
 			sy := py + int(blk4x4Y[blk])
+
+			if acZero(&res.blk[blk]) {
+				dcAdd4x4(y, sy*p.StrideY+x, p.StrideY, b[0], maxVal)
+
+				continue
+			}
 
 			idctAdd4x4(y, sy*p.StrideY+x, p.StrideY, &b, maxVal)
 		}
@@ -1043,15 +1054,21 @@ func reconChromaResidual[P pixel](d *Decoder, addr int32, mb *mbInfo, res *mbRes
 		dc := res.chromaDC[comp][:]
 
 		for blk := range d.chromaBlocks {
+			off := (cy+blk/2*4)*p.StrideC + cx + blk%2*4
+
+			if mb.cbpChroma != 2 || mb.nz[16+comp*16+blk] == 0 {
+				dcAdd4x4(plane, off, p.StrideC, dc[blk], d.maxC)
+
+				continue
+			}
+
 			b := res.chroma[comp][blk]
 
-			if mb.cbpChroma == 2 {
-				dequant4x4AC(&b, scale, qpC)
-			}
+			dequant4x4AC(&b, scale, qpC)
 
 			b[0] = dc[blk]
 
-			idctAdd4x4(plane, (cy+blk/2*4)*p.StrideC+cx+blk%2*4, p.StrideC, &b, d.maxC)
+			idctAdd4x4(plane, off, p.StrideC, &b, d.maxC)
 		}
 	}
 }

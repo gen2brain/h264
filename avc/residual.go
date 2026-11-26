@@ -182,6 +182,27 @@ func idctAdd4x4[P pixel](dst []P, off, stride int, b *[16]int32, maxVal int32) {
 	}
 }
 
+func acZero(b *[16]int32) bool {
+	return b[1]|b[2]|b[3]|b[4]|b[5]|b[6]|b[7]|b[8]|b[9]|b[10]|b[11]|b[12]|b[13]|b[14]|b[15] == 0
+}
+
+func dcAdd4x4[P pixel](dst []P, off, stride int, dc, maxVal int32) {
+	v := (dc + 32) >> 6
+	if v == 0 {
+		return
+	}
+
+	for range 4 {
+		row := dst[off : off+4]
+
+		for x := range row {
+			row[x] = P(clip1(int32(row[x])+v, maxVal))
+		}
+
+		off += stride
+	}
+}
+
 func idct8Butterfly(x0, x1, x2, x3, x4, x5, x6, x7 int32) (b0, b1, b2, b3, b4, b5, b6, b7 int32) {
 	a0 := x0 + x4
 	a2 := x0 - x4

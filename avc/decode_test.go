@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -951,6 +952,49 @@ func TestRedundantSlices(t *testing.T) {
 	if os.Getenv("SEED_UPDATE") != "" {
 		if err := os.WriteFile(filepath.Join("..", "mp4", "testdata", "redundant_cavlc.264"), stream, 0o644); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestDCAdd(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+
+	for _, maxVal := range []int32{255, 1023, 16383} {
+		for dc := int32(-1 << 17); dc < 1<<17; dc += 7 {
+			var a, b [8 * 4]uint16
+
+			for i := range a {
+				a[i] = uint16(rng.IntN(int(maxVal) + 1))
+			}
+
+			b = a
+
+			blk := [16]int32{dc}
+
+			idctAdd4x4(a[:], 2, 8, &blk, maxVal)
+			dcAdd4x4(b[:], 2, 8, dc, maxVal)
+
+			if a != b {
+				t.Fatalf("dc %d max %d: %v, want %v", dc, maxVal, b, a)
+			}
+
+			if maxVal == 255 {
+				var c, e [8 * 4]uint8
+
+				for i := range c {
+					c[i] = uint8(a[i] & 255)
+				}
+
+				e = c
+				blk = [16]int32{dc}
+
+				idctAdd4x4(c[:], 2, 8, &blk, 255)
+				dcAdd4x4(e[:], 2, 8, dc, 255)
+
+				if c != e {
+					t.Fatalf("8-bit dc %d: %v, want %v", dc, e, c)
+				}
+			}
 		}
 	}
 }
