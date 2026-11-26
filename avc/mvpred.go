@@ -105,9 +105,13 @@ func (d *Decoder) predMV(n *neighbors, addr int32, x, y, partW, partH int, refId
 		}
 	}
 
+	return medianMV(&na, &nb, &nc, refIdx, list)
+}
+
+func medianMV(na, nb, nc *mvInfo, refIdx int8, list int) [2]int16 {
 	matches := 0
 
-	var only mvInfo
+	var only *mvInfo
 
 	if na.refIdx[list] == refIdx {
 		matches++
@@ -153,5 +157,11 @@ func (d *Decoder) skipMV(n *neighbors, addr int32) [2]int16 {
 		return [2]int16{}
 	}
 
-	return d.predMV(n, addr, 0, 0, 16, 16, 0, 0, 0)
+	var nc mvInfo
+
+	if !d.mvNeighbor(&nc, n, addr, 16, -1, 0) {
+		d.mvNeighbor(&nc, n, addr, -1, -1, 0)
+	}
+
+	return medianMV(&na, &nb, &nc, 0, 0)
 }

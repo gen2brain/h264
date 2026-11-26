@@ -177,12 +177,12 @@ func (d *Decoder) curParity(addr int32) int {
 func (d *Decoder) spatialDirectBase(n *neighbors, addr int32) (refIdx [2]int8, mv [2][2]int16, zero bool) {
 	var na, nb, nc mvInfo
 
-	d.mvNeighbor(&na, n, addr, -1, 0, 0)
-	d.mvNeighbor(&nb, n, addr, 0, -1, 0)
+	okA := d.mvNeighbor(&na, n, addr, -1, 0, 0)
+	okB := d.mvNeighbor(&nb, n, addr, 0, -1, 0)
 
 	okC := d.mvNeighbor(&nc, n, addr, 16, -1, 0)
 	if !okC {
-		d.mvNeighbor(&nc, n, addr, -1, -1, 0)
+		okC = d.mvNeighbor(&nc, n, addr, -1, -1, 0)
 	}
 
 	for l := range 2 {
@@ -196,9 +196,14 @@ func (d *Decoder) spatialDirectBase(n *neighbors, addr int32) (refIdx [2]int8, m
 		return refIdx, mv, zero
 	}
 
+	pb, pc := &nb, &nc
+	if !okB && !okC && okA {
+		pb, pc = &na, &na
+	}
+
 	for l := range 2 {
 		if refIdx[l] >= 0 {
-			mv[l] = d.predMV(n, addr, 0, 0, 16, 16, refIdx[l], 0, l)
+			mv[l] = medianMV(&na, pb, pc, refIdx[l], l)
 		}
 	}
 
