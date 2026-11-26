@@ -32,8 +32,6 @@ func usesList(mode, list int) bool {
 }
 
 func (d *Decoder) decodeBPred(addr int32, mb *mbInfo, n *neighbors, h *SliceHeader, r bReader) error {
-	d.clearMV(addr, 0, 0, 16, 16)
-
 	if mb.typ == mbTypeBDirect {
 		if d.directSpatialMV {
 			d.directSpatial(addr, n, 0, 0, 16, 16)
@@ -43,6 +41,8 @@ func (d *Decoder) decodeBPred(addr int32, mb *mbInfo, n *neighbors, h *SliceHead
 
 		return nil
 	}
+
+	d.clearMV(addr, 0, 0, 16, 16)
 
 	if mb.typ == mbTypeB8x8 {
 		return d.decodeBSubPred(addr, mb, n, h, r)

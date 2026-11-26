@@ -462,8 +462,6 @@ func (d *Decoder) decodeBSkip(addr int32, mb *mbInfo, qpY int32) {
 
 	n := d.mbNeighbors(addr)
 
-	d.clearMV(addr, 0, 0, 16, 16)
-
 	if d.directSpatialMV {
 		d.directSpatial(addr, &n, 0, 0, 16, 16)
 
