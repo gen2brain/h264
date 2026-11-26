@@ -570,7 +570,7 @@ func (d *Decoder) decodeMacroblock(c *getBits, h *SliceHeader, addr int32, qpY *
 			mb.p8x8ref0 = true
 		}
 
-		if err := d.decodeInterPred(c, h, addr, mb); err != nil {
+		if err := d.decodeInterPred(c, h, addr, mb, &n); err != nil {
 			return err
 		}
 	} else if !mb.isInterB() {
@@ -617,7 +617,7 @@ func (d *Decoder) decodeMacroblock(c *getBits, h *SliceHeader, addr int32, qpY *
 			}
 		}
 
-		if err := d.decodeIntraPredModes(c, addr, mb); err != nil {
+		if err := d.decodeIntraPredModes(c, addr, mb, &n); err != nil {
 			return err
 		}
 	}
@@ -673,7 +673,7 @@ func (d *Decoder) decodeMacroblock(c *getBits, h *SliceHeader, addr int32, qpY *
 
 	mb.qpY = int8(*qpY)
 
-	if err := d.decodeResidual(c, addr, mb, res); err != nil {
+	if err := d.decodeResidual(c, addr, mb, res, &n); err != nil {
 		return err
 	}
 
@@ -682,17 +682,16 @@ func (d *Decoder) decodeMacroblock(c *getBits, h *SliceHeader, addr int32, qpY *
 	return nil
 }
 
-func (d *Decoder) decodeIntraPredModes(c *getBits, addr int32, mb *mbInfo) error {
-	n := d.mbNeighbors(addr)
+func (d *Decoder) decodeIntraPredModes(c *getBits, addr int32, mb *mbInfo, n *neighbors) error {
 
 	switch mb.typ {
 	case mbTypeI4x4:
 		for blk := range 16 {
-			mb.i4Modes[blk] = int8(d.intraPredMode(c, &n, addr, mb, blk))
+			mb.i4Modes[blk] = int8(d.intraPredMode(c, n, addr, mb, blk))
 		}
 	case mbTypeI8x8:
 		for blk8 := range 4 {
-			m := int8(d.intraPredMode8x8(c, &n, addr, mb, blk8))
+			m := int8(d.intraPredMode8x8(c, n, addr, mb, blk8))
 
 			for k := range 4 {
 				mb.i4Modes[blk8*4+k] = m
@@ -965,15 +964,14 @@ func (d *Decoder) residualPlaneCAVLC(c *getBits, n *neighbors, addr int32,
 	return nil
 }
 
-func (d *Decoder) decodeResidual(c *getBits, addr int32, mb *mbInfo, res *mbResidual) error {
-	n := d.mbNeighbors(addr)
+func (d *Decoder) decodeResidual(c *getBits, addr int32, mb *mbInfo, res *mbResidual, n *neighbors) error {
 
 	var b coeffBlock
 
 	res.reset()
 
 	for comp := range d.mbPlanes {
-		if err := d.residualPlaneCAVLC(c, &n, addr, mb, res.plane(comp), comp); err != nil {
+		if err := d.residualPlaneCAVLC(c, n, addr, mb, res.plane(comp), comp); err != nil {
 			return err
 		}
 	}
@@ -1008,7 +1006,7 @@ func (d *Decoder) decodeResidual(c *getBits, addr int32, mb *mbInfo, res *mbResi
 			for blk := range d.chromaBlocks {
 				x, y := blk%2*4, blk/2*4
 
-				nC := d.blockNC(&n, addr, x, y, comp+1)
+				nC := d.blockNC(n, addr, x, y, comp+1)
 
 				if err := d.residualBlockCAVLC(c, &b, nC, 15); err != nil {
 					return err
@@ -1118,12 +1116,11 @@ func (d *Decoder) decodePSkip(addr int32, mb *mbInfo, qpY int32) {
 	d.motionCompensate(d.refEntry(&tmp, 0, 0), 0, 0, 16, 16, mv, 0, 0)
 }
 
-func (d *Decoder) decodeInterPred(c *getBits, h *SliceHeader, addr int32, mb *mbInfo) error {
-	n := d.mbNeighbors(addr)
+func (d *Decoder) decodeInterPred(c *getBits, h *SliceHeader, addr int32, mb *mbInfo, n *neighbors) error {
 	numRef := d.numRefIdx(h, 0)
 
 	if mb.typ == mbTypeP8x8 {
-		return d.decodeSubPred(c, addr, mb, &n, numRef)
+		return d.decodeSubPred(c, addr, mb, n, numRef)
 	}
 
 	parts := mbParts[mb.typ]
@@ -1146,7 +1143,7 @@ func (d *Decoder) decodeInterPred(c *getBits, h *SliceHeader, addr int32, mb *mb
 	for i, p := range parts {
 		blk := int(blk4x4Idx[p.y/4][p.x/4])
 
-		pred := d.predMV(&n, addr, p.x, p.y, p.w, p.h, refIdx[i], blk, 0)
+		pred := d.predMV(n, addr, p.x, p.y, p.w, p.h, refIdx[i], blk, 0)
 
 		mv := [2]int16{pred[0] + int16(c.se()), pred[1] + int16(c.se())}
 
