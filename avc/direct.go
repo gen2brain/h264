@@ -377,10 +377,7 @@ func (d *Decoder) temporalAt(addr int32, x, y int) mvInfo {
 		mvCol[1] *= 2
 	}
 
-	m.refIdx[0] = d.listIndexOf(addr, 0, c.ref[l])
-	if m.refIdx[0] < 0 {
-		m.refIdx[0] = 0
-	}
+	m.refIdx[0] = max(d.listIndexOf(addr, 0, c.ref[l]), 0)
 
 	m.ref[0] = d.refIdent(m.refIdx[0], 0)
 	m.ref[1] = d.refIdent(0, 1)

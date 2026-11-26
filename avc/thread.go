@@ -245,10 +245,8 @@ func (d *Decoder) dispatch() error {
 	w.bufs = d.dropBufs()
 
 	d.sem <- struct{}{}
-	d.wg.Add(1)
 
-	go func() {
-		defer d.wg.Done()
+	d.wg.Go(func() {
 		defer func() { <-d.sem }()
 
 		if err := w.decodeFrame(); err != nil {
@@ -258,7 +256,7 @@ func (d *Decoder) dispatch() error {
 		w.releaseRefs()
 		w.stream.putBufs(w.bufs)
 		w.stream.putWorker(w)
-	}()
+	})
 
 	return nil
 }

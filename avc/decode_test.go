@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -1220,8 +1221,8 @@ func TestArbitrarySliceOrder(t *testing.T) {
 	)
 
 	flush := func() {
-		for i := len(picture) - 1; i >= 0; i-- {
-			reversed = append(reversed, picture[i])
+		for _, p := range slices.Backward(picture) {
+			reversed = append(reversed, p)
 		}
 
 		picture = nil

@@ -1,5 +1,7 @@
 package avc
 
+import "slices"
+
 const (
 	refUnused = iota
 	refShortTerm
@@ -684,7 +686,7 @@ func (b *dpb) drop(i int) {
 }
 
 func (b *dpb) sweep() {
-	for i := len(b.entries) - 1; i >= 0; i-- {
+	for i := range slices.Backward(b.entries) {
 		b.drop(i)
 	}
 }

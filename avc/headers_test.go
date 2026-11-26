@@ -24,7 +24,7 @@ func traceStreams(t *testing.T) []string {
 
 	var streams []string
 
-	for _, dir := range strings.Split(env, ":") {
+	for dir := range strings.SplitSeq(env, ":") {
 		_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return nil

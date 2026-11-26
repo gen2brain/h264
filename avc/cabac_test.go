@@ -20,10 +20,7 @@ type cabacEncoder struct {
 }
 
 func (e *cabacEncoder) initContexts(initType int, sliceQPY int32) {
-	qp := sliceQPY
-	if qp < 0 {
-		qp = 0
-	}
+	qp := max(sliceQPY, 0)
 
 	if qp > 51 {
 		qp = 51
@@ -32,10 +29,7 @@ func (e *cabacEncoder) initContexts(initType int, sliceQPY int32) {
 	for i := range 1024 {
 		m, n := int32(cabacInit[initType][i][0]), int32(cabacInit[initType][i][1])
 
-		pre := ((m * qp) >> 4) + n
-		if pre < 1 {
-			pre = 1
-		}
+		pre := max(((m*qp)>>4)+n, 1)
 
 		if pre > 126 {
 			pre = 126
@@ -271,10 +265,7 @@ func TestInitState(t *testing.T) {
 			for i := range 1024 {
 				m, n := int32(cabacInit[initType][i][0]), int32(cabacInit[initType][i][1])
 
-				pre := ((m * qp) >> 4) + n
-				if pre < 1 {
-					pre = 1
-				}
+				pre := max(((m*qp)>>4)+n, 1)
 
 				if pre > 126 {
 					pre = 126
