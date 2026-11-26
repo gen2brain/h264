@@ -175,6 +175,9 @@ type dpb struct {
 	prevFrameNumOffset int32
 	prevFrameNum       int32
 	prevRefFrameNum    int32
+
+	pick [4][]*dpbEntry
+	alt  [2][]refPic
 }
 
 func (b *dpb) reset() {
@@ -378,8 +381,8 @@ func (b *dpb) updatePicNums(frameNum, maxFrameNum int32, fieldPic bool, bottom i
 	}
 }
 
-func (b *dpb) collect(want func(*dpbEntry) bool) []*dpbEntry {
-	var out []*dpbEntry
+func (b *dpb) collect(slot int, want func(*dpbEntry) bool) []*dpbEntry {
+	out := b.pick[slot][:0]
 
 	for i := range b.entries {
 		if want(&b.entries[i]) {
@@ -387,11 +390,19 @@ func (b *dpb) collect(want func(*dpbEntry) bool) []*dpbEntry {
 		}
 	}
 
+	b.pick[slot] = out
+
 	return out
 }
 
-func alternate(list []refPic, frames []*dpbEntry, status, bottom int) []refPic {
-	var same, opp []refPic
+func (b *dpb) join(first, second []*dpbEntry) []*dpbEntry {
+	b.pick[3] = append(append(b.pick[3][:0], first...), second...)
+
+	return b.pick[3]
+}
+
+func (b *dpb) alternate(list []refPic, frames []*dpbEntry, status, bottom int) []refPic {
+	same, opp := b.alt[0][:0], b.alt[1][:0]
 
 	for _, e := range frames {
 		if e.field[bottom].status == status {
@@ -413,6 +424,8 @@ func alternate(list []refPic, frames []*dpbEntry, status, bottom int) []refPic {
 		}
 	}
 
+	b.alt[0], b.alt[1] = same, opp
+
 	return list
 }
 
@@ -420,14 +433,14 @@ func (b *dpb) buildListP(list []refPic, fieldPic bool, bottom int) []refPic {
 	list = list[:0]
 
 	if !fieldPic {
-		short := b.collect(func(e *dpbEntry) bool { return e.frameStatus() == refShortTerm })
+		short := b.collect(0, func(e *dpbEntry) bool { return e.frameStatus() == refShortTerm })
 		sortBy(short, func(a, c *dpbEntry) bool { return a.frameNumWrap > c.frameNumWrap })
 
 		for _, e := range short {
 			list = append(list, frameRef(e))
 		}
 
-		long := b.collect(func(e *dpbEntry) bool { return e.frameStatus() == refLongTerm })
+		long := b.collect(1, func(e *dpbEntry) bool { return e.frameStatus() == refLongTerm })
 		sortBy(long, func(a, c *dpbEntry) bool { return a.longIdx < c.longIdx })
 
 		for _, e := range long {
@@ -437,51 +450,54 @@ func (b *dpb) buildListP(list []refPic, fieldPic bool, bottom int) []refPic {
 		return list
 	}
 
-	short := b.collect(func(e *dpbEntry) bool { return e.has(refShortTerm) })
+	short := b.collect(0, func(e *dpbEntry) bool { return e.has(refShortTerm) })
 	sortBy(short, func(a, c *dpbEntry) bool { return a.frameNumWrap > c.frameNumWrap })
 
-	list = alternate(list, short, refShortTerm, bottom)
+	list = b.alternate(list, short, refShortTerm, bottom)
 
-	long := b.collect(func(e *dpbEntry) bool { return e.has(refLongTerm) })
+	long := b.collect(1, func(e *dpbEntry) bool { return e.has(refLongTerm) })
 	sortBy(long, func(a, c *dpbEntry) bool { return a.longIdx < c.longIdx })
 
-	return alternate(list, long, refLongTerm, bottom)
+	return b.alternate(list, long, refLongTerm, bottom)
 }
 
 func (b *dpb) buildListB(l0, l1 []refPic, poc int32, fieldPic bool, bottom int) ([]refPic, []refPic) {
 	l0, l1 = l0[:0], l1[:0]
 
-	shortOf := func(e *dpbEntry) bool { return e.frameStatus() == refShortTerm }
-	longOf := func(e *dpbEntry) bool { return e.frameStatus() == refLongTerm }
-	pocOf := func(e *dpbEntry) int32 { return e.framePOC() }
-
-	if fieldPic {
-		shortOf = func(e *dpbEntry) bool { return e.has(refShortTerm) }
-		longOf = func(e *dpbEntry) bool { return e.has(refLongTerm) }
-	}
-
-	var before, after []*dpbEntry
-
-	for _, e := range b.collect(shortOf) {
-		if pocOf(e) <= poc {
-			before = append(before, e)
-		} else {
-			after = append(after, e)
+	before := b.collect(0, func(e *dpbEntry) bool {
+		if fieldPic {
+			return e.has(refShortTerm) && e.framePOC() <= poc
 		}
-	}
 
-	sortBy(before, func(a, c *dpbEntry) bool { return pocOf(a) > pocOf(c) })
-	sortBy(after, func(a, c *dpbEntry) bool { return pocOf(a) < pocOf(c) })
+		return e.frameStatus() == refShortTerm && e.framePOC() <= poc
+	})
 
-	long := b.collect(longOf)
+	after := b.collect(1, func(e *dpbEntry) bool {
+		if fieldPic {
+			return e.has(refShortTerm) && e.framePOC() > poc
+		}
+
+		return e.frameStatus() == refShortTerm && e.framePOC() > poc
+	})
+
+	long := b.collect(2, func(e *dpbEntry) bool {
+		if fieldPic {
+			return e.has(refLongTerm)
+		}
+
+		return e.frameStatus() == refLongTerm
+	})
+
+	sortBy(before, func(a, c *dpbEntry) bool { return a.framePOC() > c.framePOC() })
+	sortBy(after, func(a, c *dpbEntry) bool { return a.framePOC() < c.framePOC() })
 	sortBy(long, func(a, c *dpbEntry) bool { return a.longIdx < c.longIdx })
 
 	if !fieldPic {
-		for _, e := range append(append([]*dpbEntry{}, before...), after...) {
+		for _, e := range b.join(before, after) {
 			l0 = append(l0, frameRef(e))
 		}
 
-		for _, e := range append(append([]*dpbEntry{}, after...), before...) {
+		for _, e := range b.join(after, before) {
 			l1 = append(l1, frameRef(e))
 		}
 
@@ -490,11 +506,11 @@ func (b *dpb) buildListB(l0, l1 []refPic, poc int32, fieldPic bool, bottom int) 
 			l1 = append(l1, frameRef(e))
 		}
 	} else {
-		l0 = alternate(l0, append(append([]*dpbEntry{}, before...), after...), refShortTerm, bottom)
-		l1 = alternate(l1, append(append([]*dpbEntry{}, after...), before...), refShortTerm, bottom)
+		l0 = b.alternate(l0, b.join(before, after), refShortTerm, bottom)
+		l1 = b.alternate(l1, b.join(after, before), refShortTerm, bottom)
 
-		l0 = alternate(l0, long, refLongTerm, bottom)
-		l1 = alternate(l1, long, refLongTerm, bottom)
+		l0 = b.alternate(l0, long, refLongTerm, bottom)
+		l1 = b.alternate(l1, long, refLongTerm, bottom)
 	}
 
 	if len(l1) > 1 && sameList(l0, l1) {
