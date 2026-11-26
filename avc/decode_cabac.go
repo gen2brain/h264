@@ -990,67 +990,73 @@ func (d *Decoder) cbfCond(a int32, curIntra bool, get func(*mbInfo) bool) int {
 }
 
 func (d *Decoder) cbfIncLuma(n *neighbors, mb *mbInfo, x, y, comp int) int {
-	get := func(xN, yN int) int {
-		a, blk := d.lumaBlockNeighbor(n, xN, yN)
+	return d.cbfLuma(n, mb, x-1, y, comp, false) + 2*d.cbfLuma(n, mb, x, y-1, comp, false)
+}
 
-		i := comp*16 + int(blk)
+func (d *Decoder) cbfLuma(n *neighbors, mb *mbInfo, xN, yN, comp int, trans8x8 bool) int {
+	var (
+		a   int32
+		blk uint8
+	)
 
-		if a == curMb {
-			if mb.nz[i] != 0 {
-				return 1
-			}
-
-			return 0
-		}
-
-		return d.cbfCond(a, mb.intra, func(m *mbInfo) bool { return m.nz[i] != 0 })
+	if xN >= 0 && yN >= 0 {
+		a, blk = curMb, blk4x4Idx[yN/4][xN/4]
+	} else {
+		a, blk = d.lumaBlockNeighbor(n, xN, yN)
 	}
 
-	return get(x-1, y) + 2*get(x, y-1)
+	i := comp*16 + int(blk)
+
+	if a == curMb {
+		if mb.nz[i] != 0 {
+			return 1
+		}
+
+		return 0
+	}
+
+	if trans8x8 {
+		return d.cbfCond(a, mb.intra, func(m *mbInfo) bool { return m.trans8x8 && m.nz[i] != 0 })
+	}
+
+	return d.cbfCond(a, mb.intra, func(m *mbInfo) bool { return m.nz[i] != 0 })
 }
 
 // cbfInc8x8 is 9.3.3.1.1.9 for categories 5, 9 and 13, whose neighbour carries
 // a transform block only if it too took the 8x8 transform.
 func (d *Decoder) cbfInc8x8(n *neighbors, mb *mbInfo, blk8, comp int) int {
-	get := func(xN, yN int) int {
-		a, blk := d.lumaBlockNeighbor(n, xN, yN)
-
-		i := comp*16 + int(blk)
-
-		if a == curMb {
-			if mb.nz[i] != 0 {
-				return 1
-			}
-
-			return 0
-		}
-
-		return d.cbfCond(a, mb.intra, func(m *mbInfo) bool { return m.trans8x8 && m.nz[i] != 0 })
-	}
-
 	x, y := int(blk8x8X[blk8]), int(blk8x8Y[blk8])
 
-	return get(x-1, y) + 2*get(x, y-1)
+	return d.cbfLuma(n, mb, x-1, y, comp, true) + 2*d.cbfLuma(n, mb, x, y-1, comp, true)
 }
 
 func (d *Decoder) cbfIncChroma(n *neighbors, addr int32, mb *mbInfo, x, y, comp int) int {
-	get := func(xN, yN int) int {
-		a, blk := d.chromaBlockNeighbor(n, xN, yN, d.mbWidthC, d.mbHeightC)
+	return d.cbfChroma(n, mb, x-1, y, comp) + 2*d.cbfChroma(n, mb, x, y-1, comp)
+}
 
-		i := 16 + comp*16 + int(blk)
+func (d *Decoder) cbfChroma(n *neighbors, mb *mbInfo, xN, yN, comp int) int {
+	var (
+		a   int32
+		blk uint8
+	)
 
-		if a == curMb {
-			if mb.nz[i] != 0 {
-				return 1
-			}
-
-			return 0
-		}
-
-		return d.cbfCond(a, mb.intra, func(m *mbInfo) bool { return m.nz[i] != 0 })
+	if xN >= 0 && yN >= 0 {
+		a, blk = curMb, uint8(yN/4*(d.mbWidthC/4)+xN/4)
+	} else {
+		a, blk = d.chromaBlockNeighbor(n, xN, yN, d.mbWidthC, d.mbHeightC)
 	}
 
-	return get(x-1, y) + 2*get(x, y-1)
+	i := 16 + comp*16 + int(blk)
+
+	if a == curMb {
+		if mb.nz[i] != 0 {
+			return 1
+		}
+
+		return 0
+	}
+
+	return d.cbfCond(a, mb.intra, func(m *mbInfo) bool { return m.nz[i] != 0 })
 }
 
 func (d *Decoder) cbfIncDC(n *neighbors, mb *mbInfo, bit uint8, i16 bool) int {

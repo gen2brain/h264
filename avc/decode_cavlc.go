@@ -852,37 +852,8 @@ func (d *Decoder) decodePCM(c *getBits, addr int32, mb *mbInfo, qpY *int32) erro
 }
 
 func (d *Decoder) blockNC(n *neighbors, addr int32, x, y, comp int) int {
-	get := func(xN, yN int) int {
-		var (
-			a   int32
-			blk uint8
-		)
-
-		if comp == 0 || d.chromaArrayType == 3 {
-			a, blk = d.lumaBlockNeighbor(n, xN, yN)
-		} else {
-			a, blk = d.chromaBlockNeighbor(n, xN, yN, d.mbWidthC, d.mbHeightC)
-		}
-
-		if a == mbUnavailable {
-			return -1
-		}
-
-		if a == curMb {
-			a = addr
-		}
-
-		m := &d.mbs[a]
-
-		if m.typ == mbTypePCM {
-			return 16
-		}
-
-		return int(m.nz[comp*16+int(blk)])
-	}
-
-	na := get(x-1, y)
-	nb := get(x, y-1)
+	na := d.neighborNZ(n, addr, x-1, y, comp)
+	nb := d.neighborNZ(n, addr, x, y-1, comp)
 
 	switch {
 	case na >= 0 && nb >= 0:
@@ -894,6 +865,46 @@ func (d *Decoder) blockNC(n *neighbors, addr int32, x, y, comp int) int {
 	}
 
 	return 0
+}
+
+func (d *Decoder) neighborNZ(n *neighbors, addr int32, xN, yN, comp int) int {
+	luma := comp == 0 || d.chromaArrayType == 3
+
+	if xN >= 0 && yN >= 0 {
+		blk := yN/4*(d.mbWidthC/4) + xN/4
+		if luma {
+			blk = int(blk4x4Idx[yN/4][xN/4])
+		}
+
+		return int(d.mbs[addr].nz[comp*16+blk])
+	}
+
+	var (
+		a   int32
+		blk uint8
+	)
+
+	if luma {
+		a, blk = d.lumaBlockNeighbor(n, xN, yN)
+	} else {
+		a, blk = d.chromaBlockNeighbor(n, xN, yN, d.mbWidthC, d.mbHeightC)
+	}
+
+	if a == mbUnavailable {
+		return -1
+	}
+
+	if a == curMb {
+		a = addr
+	}
+
+	m := &d.mbs[a]
+
+	if m.typ == mbTypePCM {
+		return 16
+	}
+
+	return int(m.nz[comp*16+int(blk)])
 }
 
 // residualPlaneCAVLC is residual_luma of 7.3.5.3.1, which ChromaArrayType 3
