@@ -243,3 +243,117 @@ func (w *bitWriter) stop() {
 		w.bit(0)
 	}
 }
+
+func TestGetBitsAgainstReference(t *testing.T) {
+	r := rand.New(rand.NewPCG(29, 31))
+
+	for round := range 200 {
+		data := make([]byte, 1+r.IntN(300))
+		for i := range data {
+			if r.IntN(3) != 0 {
+				data[i] = byte(r.UintN(256))
+			}
+		}
+
+		total := len(data) * 8
+
+		ref := func(pos, n int) uint32 {
+			var v uint32
+
+			for i := pos; i < pos+n; i++ {
+				v = v<<1 | uint32(data[i>>3]>>(7-i&7)&1)
+			}
+
+			return v
+		}
+
+		var c getBits
+
+		c.init(data)
+
+		pos := 0
+
+		for pos < total {
+			left := total - pos
+
+			switch op := r.IntN(5); op {
+			case 0:
+				if got, want := c.bit(), ref(pos, 1); got != want {
+					t.Fatalf("round %d pos %d: bit = %d, want %d", round, pos, got, want)
+				}
+
+				pos++
+			case 1, 2:
+				n := min(1+r.IntN(32), left)
+
+				if op == 2 {
+					if got, want := c.peek(n), ref(pos, n); got != want {
+						t.Fatalf("round %d pos %d: peek(%d) = %#x, want %#x", round, pos, n, got, want)
+					}
+				}
+
+				if got, want := c.bits(n), ref(pos, n); got != want {
+					t.Fatalf("round %d pos %d: bits(%d) = %#x, want %#x", round, pos, n, got, want)
+				}
+
+				pos += n
+			default:
+				z := 0
+				for z < left && ref(pos+z, 1) == 0 {
+					z++
+				}
+
+				if z > 31 {
+					c.bits(1)
+					pos++
+
+					continue
+				}
+
+				if 2*z+1 > left {
+					c.ue()
+
+					if !c.err {
+						t.Fatalf("round %d pos %d: truncated ue did not set err", round, pos)
+					}
+
+					pos = total
+
+					continue
+				}
+
+				want := uint32(1)<<z - 1 + ref(pos+z+1, z)
+
+				if op == 3 {
+					if got := c.ue(); got != want {
+						t.Fatalf("round %d pos %d: ue = %d, want %d", round, pos, got, want)
+					}
+				} else {
+					if got := c.zeros(31); got != z {
+						t.Fatalf("round %d pos %d: zeros = %d, want %d", round, pos, got, z)
+					}
+
+					if got := c.bits(z); got != ref(pos+z+1, z) {
+						t.Fatalf("round %d pos %d: suffix = %#x, want %#x", round, pos, got, ref(pos+z+1, z))
+					}
+				}
+
+				pos += 2*z + 1
+			}
+
+			if c.err || c.pos() != pos {
+				t.Fatalf("round %d: err %v, pos %d, want %d", round, c.err, c.pos(), pos)
+			}
+		}
+
+		if c.err {
+			continue
+		}
+
+		c.bit()
+
+		if !c.err {
+			t.Fatalf("round %d: reading past the end did not set err", round)
+		}
+	}
+}

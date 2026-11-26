@@ -1247,3 +1247,232 @@ func TestArbitrarySliceOrder(t *testing.T) {
 		}
 	}
 }
+
+func residualBlockCAVLCRef(c *getBits, b *coeffBlock, nC, maxCoeff int) bool {
+	read := func(t *vlcTable) (int, bool) {
+		e := t.lut[c.peek(t.bits)]
+		if e == 0 {
+			return 0, false
+		}
+
+		c.bits(int(e & 31))
+
+		return int(e >> 5), true
+	}
+
+	clear(b.level[:maxCoeff])
+
+	v, ok := read(tokenVLC[nC+2])
+	if !ok {
+		return false
+	}
+
+	totalCoeff, trailingOnes := v>>2, v&3
+	b.total = totalCoeff
+
+	if totalCoeff == 0 {
+		return !c.err
+	}
+
+	if totalCoeff > maxCoeff {
+		return false
+	}
+
+	var level [16]int32
+
+	suffixLength := 0
+	if totalCoeff > 10 && trailingOnes < 3 {
+		suffixLength = 1
+	}
+
+	for i := range totalCoeff {
+		if i < trailingOnes {
+			level[i] = 1 - 2*int32(c.bit())
+
+			continue
+		}
+
+		prefix := c.zeros(32)
+
+		suffixSize := suffixLength
+
+		switch {
+		case prefix == 14 && suffixLength == 0:
+			suffixSize = 4
+		case prefix >= 15:
+			suffixSize = prefix - 3
+		}
+
+		if suffixSize > 30 || c.err {
+			return false
+		}
+
+		code := int32(min(15, prefix)) << suffixLength
+
+		if suffixSize > 0 {
+			code += int32(c.bits(suffixSize))
+		}
+
+		if prefix >= 15 && suffixLength == 0 {
+			code += 15
+		}
+
+		if prefix >= 16 {
+			code += 1<<(prefix-3) - 4096
+		}
+
+		if i == trailingOnes && trailingOnes < 3 {
+			code += 2
+		}
+
+		if code&1 == 0 {
+			level[i] = (code + 2) >> 1
+		} else {
+			level[i] = (-code - 1) >> 1
+		}
+
+		if suffixLength == 0 {
+			suffixLength = 1
+		}
+
+		if abs32(level[i]) > 3<<(suffixLength-1) && suffixLength < 6 {
+			suffixLength++
+		}
+	}
+
+	zerosLeft := 0
+
+	if totalCoeff < maxCoeff {
+		t := &totalZerosVLC[totalCoeff]
+
+		switch nC {
+		case -1:
+			t = &chromaDCZerosVLC[totalCoeff-1]
+		case -2:
+			t = &chroma422ZerosVLC[totalCoeff-1]
+		}
+
+		if zerosLeft, ok = read(t); !ok {
+			return false
+		}
+	}
+
+	var run [16]int
+
+	for i := range totalCoeff - 1 {
+		if zerosLeft > 0 {
+			r, ok := read(&runBeforeVLC[min(zerosLeft, 7)-1])
+			if !ok || r > zerosLeft {
+				return false
+			}
+
+			run[i] = r
+			zerosLeft -= r
+		}
+	}
+
+	run[totalCoeff-1] = zerosLeft
+
+	pos := -1
+
+	for i := totalCoeff - 1; i >= 0; i-- {
+		pos += run[i] + 1
+
+		if pos >= maxCoeff {
+			return false
+		}
+
+		b.level[pos] = level[i]
+	}
+
+	return !c.err
+}
+
+func TestResidualBlockCAVLC(t *testing.T) {
+	rng := rand.New(rand.NewPCG(33, 34))
+
+	var d Decoder
+
+	blocks := 0
+
+	for round := range 4000 {
+		data := make([]byte, 1+rng.IntN(120))
+
+		bias := rng.IntN(6)
+		for i := range data {
+			data[i] = byte(rng.UintN(256))
+
+			for range bias {
+				data[i] &= byte(rng.UintN(256))
+			}
+
+			if bias == 5 {
+				data[i] = ^data[i]
+			}
+		}
+
+		if round%2 == 0 {
+			clear(data)
+
+			for i := 0; i < len(data)*8; {
+				i += rng.IntN(1 + rng.IntN(16))
+
+				for range 1 + rng.IntN(1+rng.IntN(6)) {
+					if i < len(data)*8 && rng.IntN(4) != 0 {
+						data[i>>3] |= 0x80 >> (i & 7)
+					}
+
+					i++
+				}
+			}
+		}
+
+		var got, want getBits
+
+		got.init(data)
+		want.init(data)
+
+		for start := 0; start < len(data)*8; {
+			nC, maxCoeff := rng.IntN(19)-2, 15+rng.IntN(2)
+
+			switch nC {
+			case -1:
+				maxCoeff = 4
+			case -2:
+				maxCoeff = 8
+			}
+
+			var gb, wb coeffBlock
+
+			ok := residualBlockCAVLCRef(&want, &wb, nC, maxCoeff)
+			err := d.residualBlockCAVLC(&got, &gb, nC, maxCoeff)
+
+			if ok != (err == nil) {
+				t.Fatalf("round %d at bit %d, nC %d: error %v, reference ok %v", round, start, nC, err, ok)
+			}
+
+			if !ok {
+				start += 1 + rng.IntN(7)
+
+				got.init(data)
+				got.skip(start)
+				want.init(data)
+				want.skip(start)
+
+				continue
+			}
+
+			if gb != wb || got.pos() != want.pos() {
+				t.Fatalf("round %d, nC %d, maxCoeff %d: block %v at bit %d, want %v at bit %d",
+					round, nC, maxCoeff, gb.level[:maxCoeff], got.pos(), wb.level[:maxCoeff], want.pos())
+			}
+
+			start = want.pos()
+			blocks++
+		}
+	}
+
+	if blocks < 50000 {
+		t.Fatalf("only %d blocks decoded", blocks)
+	}
+}

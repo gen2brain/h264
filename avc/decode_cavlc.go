@@ -1,5 +1,7 @@
 package avc
 
+import "math/bits"
+
 type vlcTable struct {
 	bits int
 	lut  []uint16
@@ -24,30 +26,9 @@ func buildVLC(lens, codes []uint8, values []uint8, maxBits int) vlcTable {
 	return t
 }
 
-func (t *vlcTable) read(c *getBits) (value int, ok bool) {
-	if t.bits > c.bitsLeft {
-		c.refill(t.bits)
-	}
-
-	e := t.lut[c.state>>(64-uint(t.bits))]
-	if e == 0 {
-		return 0, false
-	}
-
-	n := int(e & 31)
-
-	c.state <<= uint(n)
-	c.bitsLeft -= n
-
-	if c.bitsLeft < 0 {
-		c.err = true
-	}
-
-	return int(e >> 5), true
-}
-
 var (
 	coeffTokenVLC     [4]vlcTable
+	tokenVLC          [19]*vlcTable
 	chromaDCTokenVLC  vlcTable
 	chroma422DCVLC    vlcTable
 	totalZerosVLC     [16]vlcTable
@@ -88,6 +69,21 @@ func init() {
 
 	chromaDCTokenVLC = buildFlat(chromaDCTokenLen[:], chromaDCTokenBits[:], tokenValues(5))
 	chroma422DCVLC = buildFlat(chroma422DCTokenLen[:], chroma422DCTokenBits[:], tokenValues(9))
+
+	tokenVLC[0], tokenVLC[1] = &chroma422DCVLC, &chromaDCTokenVLC
+
+	for nC := range 17 {
+		switch {
+		case nC < 2:
+			tokenVLC[nC+2] = &coeffTokenVLC[0]
+		case nC < 4:
+			tokenVLC[nC+2] = &coeffTokenVLC[1]
+		case nC < 8:
+			tokenVLC[nC+2] = &coeffTokenVLC[2]
+		default:
+			tokenVLC[nC+2] = &coeffTokenVLC[3]
+		}
+	}
 
 	for i := range 15 {
 		totalZerosVLC[i+1] = buildRow(totalZerosLen[i][:], totalZerosBits[i][:])
@@ -148,95 +144,104 @@ type coeffBlock struct {
 	total int
 }
 
-func (d *Decoder) coeffToken(c *getBits, nC int) (totalCoeff, trailingOnes int, err error) {
-	var t *vlcTable
-
-	switch {
-	case nC == -1:
-		t = &chromaDCTokenVLC
-	case nC == -2:
-		t = &chroma422DCVLC
-	case nC < 2:
-		t = &coeffTokenVLC[0]
-	case nC < 4:
-		t = &coeffTokenVLC[1]
-	case nC < 8:
-		t = &coeffTokenVLC[2]
-	default:
-		t = &coeffTokenVLC[3]
-	}
-
-	v, ok := t.read(c)
-	if !ok {
-		return 0, 0, errInvalidf("coeff_token")
-	}
-
-	return v >> 2, v & 3, nil
-}
-
-func levelPrefix(c *getBits) int {
-	return c.zeros(32)
-}
-
 func (d *Decoder) residualBlockCAVLC(c *getBits, b *coeffBlock, nC, maxCoeff int) error {
 	clear(b.level[:maxCoeff])
 
-	totalCoeff, trailingOnes, err := d.coeffToken(c, nC)
-	if err != nil {
-		return err
+	if c.bitsLeft < 32 {
+		c.refill()
 	}
+
+	state, left := c.state, c.bitsLeft
+
+	t := tokenVLC[nC+2]
+
+	e := t.lut[state>>(64-uint(t.bits))]
+	if e == 0 {
+		return errInvalidf("coeff_token")
+	}
+
+	state <<= e & 31
+	left -= int(e & 31)
+
+	totalCoeff, trailingOnes := int(e>>7), int(e>>5&3)
 
 	b.total = totalCoeff
 
 	if totalCoeff == 0 {
+		c.state, c.bitsLeft = state, left
+
+		if left < 0 {
+			c.err = true
+		}
+
 		return nil
 	}
 
-	if totalCoeff > maxCoeff {
-		return errInvalidf("coeff_token gives %d coefficients in a block of %d", totalCoeff, maxCoeff)
+	var level [16]int32
+
+	for i := range trailingOnes {
+		level[i] = 1 - 2*int32(state>>63)
+		state <<= 1
 	}
 
-	var level [64]int32
+	left -= trailingOnes
 
 	suffixLength := 0
 	if totalCoeff > 10 && trailingOnes < 3 {
 		suffixLength = 1
 	}
 
-	for i := range totalCoeff {
-		if i < trailingOnes {
-			level[i] = 1 - 2*int32(c.bit())
-
-			continue
+	for i := trailingOnes; i < totalCoeff; i++ {
+		if left < 32 {
+			c.state, c.bitsLeft = state, left
+			c.refill()
+			state, left = c.state, c.bitsLeft
 		}
 
-		prefix := levelPrefix(c)
+		var code int32
 
-		suffixSize := suffixLength
+		prefix := bits.LeadingZeros64(state)
 
-		switch {
-		case prefix == 14 && suffixLength == 0:
-			suffixSize = 4
-		case prefix >= 15:
-			suffixSize = prefix - 3
-		}
+		if prefix <= 15 {
+			state <<= uint(prefix) + 1
+			left -= prefix + 1
 
-		if suffixSize > 30 {
-			return errInvalidf("level_prefix %d", prefix)
-		}
+			suffixSize := suffixLength
 
-		code := int32(min(15, prefix)) << suffixLength
+			switch {
+			case prefix == 14 && suffixLength == 0:
+				suffixSize = 4
+			case prefix == 15:
+				suffixSize = 12
+			}
 
-		if suffixSize > 0 {
-			code += int32(c.bits(suffixSize))
-		}
+			code = int32(prefix) << suffixLength
 
-		if prefix >= 15 && suffixLength == 0 {
-			code += 15
-		}
+			if suffixSize > 0 {
+				code += int32(state >> (64 - uint(suffixSize)))
+				state <<= uint(suffixSize)
+				left -= suffixSize
+			}
 
-		if prefix >= 16 {
-			code += 1<<(prefix-3) - 4096
+			if prefix == 15 && suffixLength == 0 {
+				code += 15
+			}
+		} else {
+			c.state, c.bitsLeft = state, left
+
+			prefix = c.zeros(32)
+
+			if c.err {
+				return errInvalidf("level_prefix")
+			}
+
+			code = 15<<suffixLength + int32(c.bits(prefix-3)) + 1<<(prefix-3) - 4096
+
+			if suffixLength == 0 {
+				code += 15
+			}
+
+			state, left = c.state, c.bitsLeft
 		}
 
 		if i == trailingOnes && trailingOnes < 3 {
@@ -258,11 +263,15 @@ func (d *Decoder) residualBlockCAVLC(c *getBits, b *coeffBlock, nC, maxCoeff int
 		}
 	}
 
+	if left < 32 {
+		c.state, c.bitsLeft = state, left
+		c.refill()
+		state, left = c.state, c.bitsLeft
+	}
+
 	zerosLeft := 0
 
 	if totalCoeff < maxCoeff {
-		var t *vlcTable
-
 		switch {
 		case nC == -1:
 			t = &chromaDCZerosVLC[totalCoeff-1]
@@ -272,50 +281,61 @@ func (d *Decoder) residualBlockCAVLC(c *getBits, b *coeffBlock, nC, maxCoeff int
 			t = &totalZerosVLC[totalCoeff]
 		}
 
-		v, ok := t.read(c)
-		if !ok {
+		e := t.lut[state>>(64-uint(t.bits))]
+		if e == 0 {
 			return errInvalidf("total_zeros")
 		}
 
-		zerosLeft = v
+		state <<= e & 31
+		left -= int(e & 31)
+		zerosLeft = int(e >> 5)
 	}
 
-	var run [64]int
+	pos := zerosLeft + totalCoeff - 1
+
+	if pos >= maxCoeff {
+		return errInvalidf("coefficient position %d in a block of %d", pos, maxCoeff)
+	}
 
 	for i := range totalCoeff - 1 {
-		r := 0
+		b.level[pos] = level[i]
+		pos--
 
-		if zerosLeft > 0 {
-			idx := min(zerosLeft, 7) - 1
-
-			v, ok := runBeforeVLC[idx].read(c)
-			if !ok {
-				return errInvalidf("run_before")
-			}
-
-			r = v
+		if zerosLeft == 0 {
+			continue
 		}
 
+		if left < 16 {
+			c.state, c.bitsLeft = state, left
+			c.refill()
+			state, left = c.state, c.bitsLeft
+		}
+
+		t := &runBeforeVLC[min(zerosLeft, 7)-1]
+
+		e := t.lut[state>>(64-uint(t.bits))]
+		if e == 0 {
+			return errInvalidf("run_before")
+		}
+
+		state <<= e & 31
+		left -= int(e & 31)
+
+		r := int(e >> 5)
 		if r > zerosLeft {
 			return errInvalidf("run_before %d with %d zeros left", r, zerosLeft)
 		}
 
-		run[i] = r
 		zerosLeft -= r
+		pos -= r
 	}
 
-	run[totalCoeff-1] = zerosLeft
+	b.level[pos] = level[totalCoeff-1]
 
-	pos := -1
+	c.state, c.bitsLeft = state, left
 
-	for i := totalCoeff - 1; i >= 0; i-- {
-		pos += run[i] + 1
-
-		if pos >= maxCoeff {
-			return errInvalidf("coefficient position %d in a block of %d", pos, maxCoeff)
-		}
-
-		b.level[pos] = level[i]
+	if left < 0 {
+		c.err = true
 	}
 
 	if c.err {
@@ -939,6 +959,10 @@ func (d *Decoder) residualPlaneCAVLC(c *getBits, n *neighbors, addr int32,
 
 			mb.nz[comp*16+blk] = uint8(b.total)
 
+			if b.total == 0 {
+				continue
+			}
+
 			if mb.trans8x8 {
 				for i := range 16 {
 					res.blk8[blk8][d.scan8x8[4*i+k]] = b.level[i]
@@ -1004,6 +1028,10 @@ func (d *Decoder) decodeResidual(c *getBits, addr int32, mb *mbInfo, res *mbResi
 				}
 
 				mb.nz[16+comp*16+blk] = uint8(b.total)
+
+				if b.total == 0 {
+					continue
+				}
 
 				for i := range 15 {
 					res.chroma[comp][blk][d.scan4x4[1+i]] = b.level[i]

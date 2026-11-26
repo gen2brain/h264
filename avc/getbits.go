@@ -1,6 +1,9 @@
 package avc
 
-import "math/bits"
+import (
+	"encoding/binary"
+	"math/bits"
+)
 
 type getBits struct {
 	state    uint64
@@ -14,33 +17,26 @@ func (c *getBits) init(data []byte) {
 	*c = getBits{data: data}
 }
 
-func (c *getBits) refill(n int) {
-	var state uint32
+func (c *getBits) refill() {
+	if c.index+8 <= len(c.data) && c.bitsLeft >= 0 {
+		c.state |= binary.BigEndian.Uint64(c.data[c.index:]) >> uint(c.bitsLeft)
+		n := (63 - c.bitsLeft) >> 3
+		c.index += n
+		c.bitsLeft += n << 3
 
-	for {
-		if c.index >= len(c.data) {
-			if state != 0 {
-				break
-			}
-
-			return
-		}
-
-		state = state<<8 | uint32(c.data[c.index])
-		c.index++
-		c.bitsLeft += 8
-
-		if n <= c.bitsLeft {
-			break
-		}
+		return
 	}
 
-	c.state |= uint64(state) << (64 - c.bitsLeft)
+	for c.bitsLeft <= 56 && c.index < len(c.data) {
+		c.state |= uint64(c.data[c.index]) << uint(56-c.bitsLeft)
+		c.index++
+		c.bitsLeft += 8
+	}
 }
 
 func (c *getBits) bit() uint32 {
 	if c.bitsLeft == 0 {
-		c.refill(1)
+		c.refill()
 	}
 
 	state := c.state
@@ -60,7 +56,7 @@ func (c *getBits) bits(n int) uint32 {
 	}
 
 	if uint32(n) > uint32(c.bitsLeft) {
-		c.refill(n)
+		c.refill()
 	}
 
 	state := c.state
@@ -79,7 +75,7 @@ func (c *getBits) zeros(limit int) int {
 
 	for {
 		if c.bitsLeft <= 0 {
-			c.refill(32)
+			c.refill()
 
 			if c.bitsLeft <= 0 {
 				c.err = true
@@ -124,7 +120,7 @@ func (c *getBits) peek(n int) uint32 {
 	}
 
 	if uint32(n) > uint32(c.bitsLeft) {
-		c.refill(n)
+		c.refill()
 	}
 
 	return uint32(c.state >> (64 - n))
@@ -140,6 +136,18 @@ func (c *getBits) skip(n int) {
 }
 
 func (c *getBits) ue() uint32 {
+	if c.bitsLeft < 32 {
+		c.refill()
+	}
+
+	if z := bits.LeadingZeros64(c.state); 2*z < c.bitsLeft {
+		v := uint32(c.state>>(63-2*uint(z))) - 1
+		c.state <<= 2*uint(z) + 1
+		c.bitsLeft -= 2*z + 1
+
+		return v
+	}
+
 	n := c.zeros(31)
 	if n == 0 {
 		return 0
