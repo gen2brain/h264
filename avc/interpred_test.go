@@ -612,6 +612,71 @@ func TestCombineWeightAsm(t *testing.T) {
 	}
 }
 
+func TestMcChroma16Asm(t *testing.T) {
+	if mcChroma16Asm == nil || mcLinear16Asm == nil {
+		t.Skip("no kernel compiled in")
+	}
+
+	rng := rand.New(rand.NewPCG(25, 26))
+
+	const (
+		stride    = 40
+		srcStride = 37
+		srcOff    = 3*srcStride + 5
+	)
+
+	src := make([]uint16, srcStride*48)
+
+	sizes := append([][2]int{{8, 16}, {4, 16}}, chromaSizes...)
+
+	for _, depth := range []int{9, 12, 14} {
+		for kind := range 5 {
+			tapSource16(src, kind, uint16(1<<depth-1), rng)
+
+			for _, s := range sizes {
+				w, h := s[0], s[1]
+
+				for fy := range 8 {
+					for fx := range 8 {
+						if fx == 0 && fy == 0 {
+							continue
+						}
+
+						for _, off := range []int{0, 1, stride + 3} {
+							want := make([]uint16, stride*48)
+							got := make([]uint16, stride*48)
+
+							for i := range want {
+								want[i] = 0xa5a5
+								got[i] = 0xa5a5
+							}
+
+							switch {
+							case fy == 0:
+								mcLinearWide(want, off, stride, src, srcOff, srcStride, 1, w, h, fx)
+								mcLinear16Asm(&got[off], stride, &src[srcOff], srcStride, 1, w, h, fx)
+							case fx == 0:
+								mcLinearWide(want, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
+								mcLinear16Asm(&got[off], stride, &src[srcOff], srcStride, srcStride, w, h, fy)
+							default:
+								mcChromaWide(want, off, stride, src, srcOff, srcStride, w, h, fx, fy)
+								mcChroma16Asm(&got[off], stride, &src[srcOff], srcStride, w, h, fx, fy)
+							}
+
+							for i := range want {
+								if want[i] != got[i] {
+									t.Fatalf("%d-bit kind %d %dx%d fx %d fy %d off %d: sample %d is %d, want %d",
+										depth, kind, w, h, fx, fy, off, i, got[i], want[i])
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestCombineWeight16Asm(t *testing.T) {
 	var (
 		probe = biWeight{w0: 1, w1: 1, maxVal: 1023}

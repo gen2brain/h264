@@ -14,6 +14,11 @@ var (
 	mcTapHV16Asm func(dst *uint16, dstStride int, src *uint16, srcStride int, inter *int32, avg *uint16, w, h, maxVal int)
 )
 
+var (
+	mcChroma16Asm func(dst *uint16, dstStride int, src *uint16, srcStride, w, h, fx, fy int)
+	mcLinear16Asm func(dst *uint16, dstStride int, src *uint16, srcStride, step, w, h, f int)
+)
+
 var deblockLuma16RowAsm func(pix *uint16, stride int, tc0 uint64, alpha, beta, maxVal int32)
 
 var deblockLuma16ColAsm func(pix *uint16, stride int, tc0 uint64, alpha, beta, maxVal int32)

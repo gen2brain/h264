@@ -223,3 +223,201 @@ lreload:
 	JEQ  l4
 
 	JMP l2
+
+#define WPAIR(lo, hi, dst) \
+	SHLQ         $16, hi \
+	ORQ          hi, lo  \
+	MOVQ         lo, X0  \
+	VPBROADCASTD X0, dst
+
+#define MADD2(a, b, w, lo, hi) \
+	VPUNPCKLWD b, a, lo \
+	VPUNPCKHWD b, a, hi \
+	VPMADDWD   w, lo, lo \
+	VPMADDWD   w, hi, hi
+
+// func mcChroma16AVX2(dst *uint16, dstStride int, src *uint16, srcStride, w, h, fx, fy int)
+TEXT ·mcChroma16AVX2(SB), NOSPLIT, $0-64
+	MOVQ dst+0(FP), DI
+	MOVQ dstStride+8(FP), R10
+	SHLQ $1, R10
+	MOVQ src+16(FP), SI
+	MOVQ srcStride+24(FP), R11
+	SHLQ $1, R11
+	MOVQ w+32(FP), R8
+	MOVQ h+40(FP), R9
+	MOVQ fx+48(FP), AX
+	MOVQ fy+56(FP), BX
+
+	MOVQ $8, CX
+	SUBQ AX, CX
+	MOVQ $8, DX
+	SUBQ BX, DX
+
+	MOVQ  CX, R12
+	IMULQ DX, R12
+	MOVQ  AX, R13
+	IMULQ DX, R13
+	WPAIR(R12, R13, X13)
+
+	MOVQ  CX, R12
+	IMULQ BX, R12
+	MOVQ  AX, R13
+	IMULQ BX, R13
+	WPAIR(R12, R13, X12)
+
+	MOVQ         $32, R12
+	MOVQ         R12, X0
+	VPBROADCASTD X0, X11
+
+	LEAQ (SI)(R11*1), R14
+
+	CMPQ R8, $8
+	JEQ  k8
+	CMPQ R8, $4
+	JEQ  k4
+
+k2:
+	VMOVD (SI), X0
+	VMOVD 2(SI), X1
+	VMOVD (R14), X2
+	VMOVD 2(R14), X3
+	JMP   kfilter
+
+k4:
+	VMOVQ (SI), X0
+	VMOVQ 2(SI), X1
+	VMOVQ (R14), X2
+	VMOVQ 2(R14), X3
+	JMP   kfilter
+
+k8:
+	VMOVDQU (SI), X0
+	VMOVDQU 2(SI), X1
+	VMOVDQU (R14), X2
+	VMOVDQU 2(R14), X3
+
+kfilter:
+	MADD2(X0, X1, X13, X4, X5)
+	MADD2(X2, X3, X12, X6, X7)
+
+	VPADDD    X6, X4, X4
+	VPADDD    X7, X5, X5
+	VPADDD    X11, X4, X4
+	VPADDD    X11, X5, X5
+	VPSRLD    $6, X4, X4
+	VPSRLD    $6, X5, X5
+	VPACKUSDW X5, X4, X4
+
+	CMPQ R8, $8
+	JEQ  kstore8
+	CMPQ R8, $4
+	JEQ  kstore4
+
+	VMOVD X4, (DI)
+	JMP   knext
+
+kstore4:
+	VMOVQ X4, (DI)
+	JMP   knext
+
+kstore8:
+	VMOVDQU X4, (DI)
+
+knext:
+	ADDQ R11, SI
+	ADDQ R11, R14
+	ADDQ R10, DI
+	DECQ R9
+	JZ   kdone
+
+	CMPQ R8, $8
+	JEQ  k8
+	CMPQ R8, $4
+	JEQ  k4
+	JMP  k2
+
+kdone:
+	RET
+
+// func mcLinear16AVX2(dst *uint16, dstStride int, src *uint16, srcStride, step, w, h, f int)
+TEXT ·mcLinear16AVX2(SB), NOSPLIT, $0-64
+	MOVQ dst+0(FP), DI
+	MOVQ dstStride+8(FP), R10
+	SHLQ $1, R10
+	MOVQ src+16(FP), SI
+	MOVQ srcStride+24(FP), R11
+	SHLQ $1, R11
+	MOVQ step+32(FP), R14
+	MOVQ w+40(FP), R8
+	MOVQ h+48(FP), R9
+	MOVQ f+56(FP), AX
+
+	MOVQ $8, CX
+	SUBQ AX, CX
+	WPAIR(CX, AX, X13)
+
+	MOVQ         $4, R12
+	MOVQ         R12, X0
+	VPBROADCASTD X0, X11
+
+	LEAQ (SI)(R14*2), R14
+
+	CMPQ R8, $8
+	JEQ  m8
+	CMPQ R8, $4
+	JEQ  m4
+
+m2:
+	VMOVD (SI), X0
+	VMOVD (R14), X1
+	JMP   mfilter
+
+m4:
+	VMOVQ (SI), X0
+	VMOVQ (R14), X1
+	JMP   mfilter
+
+m8:
+	VMOVDQU (SI), X0
+	VMOVDQU (R14), X1
+
+mfilter:
+	MADD2(X0, X1, X13, X4, X5)
+
+	VPADDD    X11, X4, X4
+	VPADDD    X11, X5, X5
+	VPSRLD    $3, X4, X4
+	VPSRLD    $3, X5, X5
+	VPACKUSDW X5, X4, X4
+
+	CMPQ R8, $8
+	JEQ  mstore8
+	CMPQ R8, $4
+	JEQ  mstore4
+
+	VMOVD X4, (DI)
+	JMP   mnext
+
+mstore4:
+	VMOVQ X4, (DI)
+	JMP   mnext
+
+mstore8:
+	VMOVDQU X4, (DI)
+
+mnext:
+	ADDQ R11, SI
+	ADDQ R11, R14
+	ADDQ R10, DI
+	DECQ R9
+	JZ   mdone
+
+	CMPQ R8, $8
+	JEQ  m8
+	CMPQ R8, $4
+	JEQ  m4
+	JMP  m2
+
+mdone:
+	RET

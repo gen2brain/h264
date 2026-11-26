@@ -55,6 +55,12 @@ func mcCopy8NEON(dst *uint8, dstStride int, src *uint8, srcStride, w, h int)
 func mcCopy16NEON(dst *uint16, dstStride int, src *uint16, srcStride, w, h int)
 
 //go:noescape
+func mcChroma16NEON(dst *uint16, dstStride int, src *uint16, srcStride, w, h, fx, fy int)
+
+//go:noescape
+func mcLinear16NEON(dst *uint16, dstStride int, src *uint16, srcStride, step, w, h, f int)
+
+//go:noescape
 func mcTapH16NEON(dst *uint16, dstStride int, src *uint16, srcStride, w, h, avg, maxVal int)
 
 //go:noescape
@@ -142,6 +148,8 @@ func dspInit() {
 	mcTapV16Asm = mcTapV16NEON
 	mcDiag16Asm = mcDiag16NEON
 	mcTapHV16Asm = mcTapHV16NEON
+	mcChroma16Asm = mcChroma16NEON
+	mcLinear16Asm = mcLinear16NEON
 
 	mcChromaAsm = mcChroma8NEON
 	mcLinearAsm = mcLinear8NEON

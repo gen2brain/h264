@@ -10,6 +10,12 @@ func cpuidAVX2() bool
 func deblockLumaRowAVX2(pix *uint8, stride int, tc0 uint64, alpha, beta int32)
 
 //go:noescape
+func mcChroma16AVX2(dst *uint16, dstStride int, src *uint16, srcStride, w, h, fx, fy int)
+
+//go:noescape
+func mcLinear16AVX2(dst *uint16, dstStride int, src *uint16, srcStride, step, w, h, f int)
+
+//go:noescape
 func mcTapH16AVX2(dst *uint16, dstStride int, src *uint16, srcStride, w, h, avg, maxVal int)
 
 //go:noescape
@@ -162,6 +168,8 @@ func dspInit() {
 
 	mcChromaAsm = mcChroma8AVX2
 	mcLinearAsm = mcLinear8AVX2
+	mcChroma16Asm = mcChroma16AVX2
+	mcLinear16Asm = mcLinear16AVX2
 
 	combineAvgAsm = combineAvg8AVX2
 

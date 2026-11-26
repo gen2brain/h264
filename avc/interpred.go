@@ -536,10 +536,28 @@ func predChromaWide(sc *mcScratch, dst []uint16, off, stride int, p *mcPart16) {
 
 		mcCopy(dst, off, stride, src, srcOff, srcStride, w, h)
 	case fy == 0:
+		if mcLinear16Asm != nil {
+			mcLinear16Asm(&dst[off], stride, &src[srcOff], srcStride, 1, w, h, fx)
+
+			return
+		}
+
 		mcLinearWide(dst, off, stride, src, srcOff, srcStride, 1, w, h, fx)
 	case fx == 0:
+		if mcLinear16Asm != nil {
+			mcLinear16Asm(&dst[off], stride, &src[srcOff], srcStride, srcStride, w, h, fy)
+
+			return
+		}
+
 		mcLinearWide(dst, off, stride, src, srcOff, srcStride, srcStride, w, h, fy)
 	default:
+		if mcChroma16Asm != nil {
+			mcChroma16Asm(&dst[off], stride, &src[srcOff], srcStride, w, h, fx, fy)
+
+			return
+		}
+
 		mcChromaWide(dst, off, stride, src, srcOff, srcStride, w, h, fx, fy)
 	}
 }

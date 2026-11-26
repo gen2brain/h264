@@ -55,6 +55,12 @@ func mcCopy8RVV(dst *uint8, dstStride int, src *uint8, srcStride, w, h int)
 func mcCopy16RVV(dst *uint16, dstStride int, src *uint16, srcStride, w, h int)
 
 //go:noescape
+func mcChroma16RVV(dst *uint16, dstStride int, src *uint16, srcStride, w, h, fx, fy int)
+
+//go:noescape
+func mcLinear16RVV(dst *uint16, dstStride int, src *uint16, srcStride, step, w, h, f int)
+
+//go:noescape
 func mcTapH16RVV(dst *uint16, dstStride int, src *uint16, srcStride, w, h, avg, maxVal int)
 
 //go:noescape
@@ -142,6 +148,8 @@ func dspInit() {
 	mcTapV16Asm = mcTapV16RVV
 	mcDiag16Asm = mcDiag16RVV
 	mcTapHV16Asm = mcTapHV16RVV
+	mcChroma16Asm = mcChroma16RVV
+	mcLinear16Asm = mcLinear16RVV
 
 	mcChromaAsm = mcChroma8RVV
 	mcLinearAsm = mcLinear8RVV

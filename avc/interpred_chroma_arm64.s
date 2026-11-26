@@ -203,3 +203,208 @@ l8row:
 	CBNZ R5, l8row
 
 	RET
+
+#define UMULL4S(Vd, Vn, Vm)    WORD $(0x2e60c000 | ((Vm) << 16) | ((Vn) << 5) | (Vd))
+#define UMULL2_4S(Vd, Vn, Vm)  WORD $(0x6e60c000 | ((Vm) << 16) | ((Vn) << 5) | (Vd))
+#define UMLAL4S(Vd, Vn, Vm)    WORD $(0x2e608000 | ((Vm) << 16) | ((Vn) << 5) | (Vd))
+#define UMLAL2_4S(Vd, Vn, Vm)  WORD $(0x6e608000 | ((Vm) << 16) | ((Vn) << 5) | (Vd))
+#define UQRSHRN6_4H(Vd, Vn)    WORD $(0x2f1a9c00 | ((Vn) << 5) | (Vd))
+#define UQRSHRN6_2_8H(Vd, Vn)  WORD $(0x6f1a9c00 | ((Vn) << 5) | (Vd))
+#define UQRSHRN3_4H(Vd, Vn)    WORD $(0x2f1d9c00 | ((Vn) << 5) | (Vd))
+#define UQRSHRN3_2_8H(Vd, Vn)  WORD $(0x6f1d9c00 | ((Vn) << 5) | (Vd))
+
+#define BILO \
+	UMULL4S(6, 0, 16) \
+	UMLAL4S(6, 1, 17) \
+	UMLAL4S(6, 2, 18) \
+	UMLAL4S(6, 3, 19)
+
+#define BIHI \
+	UMULL2_4S(7, 0, 16) \
+	UMLAL2_4S(7, 1, 17) \
+	UMLAL2_4S(7, 2, 18) \
+	UMLAL2_4S(7, 3, 19)
+
+// func mcChroma16NEON(dst *uint16, dstStride int, src *uint16, srcStride, w, h, fx, fy int)
+TEXT ·mcChroma16NEON(SB), NOSPLIT, $0-64
+	MOVD dst+0(FP), R0
+	MOVD dstStride+8(FP), R1
+	MOVD src+16(FP), R2
+	MOVD srcStride+24(FP), R3
+	MOVD w+32(FP), R4
+	MOVD h+40(FP), R5
+	MOVD fx+48(FP), R6
+	MOVD fy+56(FP), R7
+
+	LSL $1, R1
+	LSL $1, R3
+
+	SUB R6, ZR, R9
+	ADD $8, R9
+	SUB R7, ZR, R10
+	ADD $8, R10
+
+	MUL  R9, R10, R11
+	VDUP R11, V16.H8
+	MUL  R6, R10, R11
+	VDUP R11, V17.H8
+	MUL  R9, R7, R11
+	VDUP R11, V18.H8
+	MUL  R6, R7, R11
+	VDUP R11, V19.H8
+
+	ADD R3, R2, R8
+
+	CMP $8, R4
+	BEQ k8row
+	CMP $4, R4
+	BEQ k4row
+
+k2row:
+	FMOVS (R2), F0
+	ADD   $2, R2, R12
+	FMOVS (R12), F1
+	FMOVS (R8), F2
+	ADD   $2, R8, R12
+	FMOVS (R12), F3
+
+	BILO
+	UQRSHRN6_4H(6, 6)
+
+	FMOVS F6, (R0)
+
+	ADD  R3, R2
+	ADD  R3, R8
+	ADD  R1, R0
+	SUB  $1, R5
+	CBNZ R5, k2row
+
+	RET
+
+k4row:
+	FMOVD (R2), F0
+	ADD   $2, R2, R12
+	FMOVD (R12), F1
+	FMOVD (R8), F2
+	ADD   $2, R8, R12
+	FMOVD (R12), F3
+
+	BILO
+	UQRSHRN6_4H(6, 6)
+
+	FMOVD F6, (R0)
+
+	ADD  R3, R2
+	ADD  R3, R8
+	ADD  R1, R0
+	SUB  $1, R5
+	CBNZ R5, k4row
+
+	RET
+
+k8row:
+	VLD1 (R2), [V0.H8]
+	ADD  $2, R2, R12
+	VLD1 (R12), [V1.H8]
+	VLD1 (R8), [V2.H8]
+	ADD  $2, R8, R12
+	VLD1 (R12), [V3.H8]
+
+	BILO
+	BIHI
+	UQRSHRN6_4H(6, 6)
+	UQRSHRN6_2_8H(6, 7)
+
+	VST1 [V6.H8], (R0)
+
+	ADD  R3, R2
+	ADD  R3, R8
+	ADD  R1, R0
+	SUB  $1, R5
+	CBNZ R5, k8row
+
+	RET
+
+// func mcLinear16NEON(dst *uint16, dstStride int, src *uint16, srcStride, step, w, h, f int)
+TEXT ·mcLinear16NEON(SB), NOSPLIT, $0-64
+	MOVD dst+0(FP), R0
+	MOVD dstStride+8(FP), R1
+	MOVD src+16(FP), R2
+	MOVD srcStride+24(FP), R3
+	MOVD step+32(FP), R8
+	MOVD w+40(FP), R4
+	MOVD h+48(FP), R5
+	MOVD f+56(FP), R6
+
+	LSL $1, R1
+	LSL $1, R3
+
+	SUB R6, ZR, R9
+	ADD $8, R9
+
+	VDUP R9, V16.H8
+	VDUP R6, V17.H8
+
+	ADD R8<<1, R2, R8
+
+	CMP $8, R4
+	BEQ m8row
+	CMP $4, R4
+	BEQ m4row
+
+m2row:
+	FMOVS (R2), F0
+	FMOVS (R8), F1
+
+	UMULL4S(6, 0, 16)
+	UMLAL4S(6, 1, 17)
+	UQRSHRN3_4H(6, 6)
+
+	FMOVS F6, (R0)
+
+	ADD  R3, R2
+	ADD  R3, R8
+	ADD  R1, R0
+	SUB  $1, R5
+	CBNZ R5, m2row
+
+	RET
+
+m4row:
+	FMOVD (R2), F0
+	FMOVD (R8), F1
+
+	UMULL4S(6, 0, 16)
+	UMLAL4S(6, 1, 17)
+	UQRSHRN3_4H(6, 6)
+
+	FMOVD F6, (R0)
+
+	ADD  R3, R2
+	ADD  R3, R8
+	ADD  R1, R0
+	SUB  $1, R5
+	CBNZ R5, m4row
+
+	RET
+
+m8row:
+	VLD1 (R2), [V0.H8]
+	VLD1 (R8), [V1.H8]
+
+	UMULL4S(6, 0, 16)
+	UMLAL4S(6, 1, 17)
+	UMULL2_4S(7, 0, 16)
+	UMLAL2_4S(7, 1, 17)
+	UQRSHRN3_4H(6, 6)
+	UQRSHRN3_2_8H(6, 7)
+
+	VST1 [V6.H8], (R0)
+
+	ADD  R3, R2
+	ADD  R3, R8
+	ADD  R1, R0
+	SUB  $1, R5
+	CBNZ R5, m8row
+
+	RET
