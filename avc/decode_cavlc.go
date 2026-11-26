@@ -423,7 +423,7 @@ func (d *Decoder) decodeSliceDataCAVLC(nal NALUnit, h *SliceHeader) error {
 					skipTop = -1
 				}
 
-				d.decodeSkip(addr, h, qpY)
+				d.decodeSkip(addr, h, qpY, nil)
 				d.mbs[addr].skipped = true
 
 				addr++
@@ -474,18 +474,18 @@ func (d *Decoder) decodeSliceDataCAVLC(nal NALUnit, h *SliceHeader) error {
 	}
 }
 
-func (d *Decoder) decodeSkip(addr int32, h *SliceHeader, qpY int32) {
+func (d *Decoder) decodeSkip(addr int32, h *SliceHeader, qpY int32, known *neighbors) {
 	d.mbs[addr].sliceID = d.sliceID
 	d.mbs[addr].field = d.curField
 	d.startMB(addr)
 
 	if h.SliceType == SliceB {
-		d.decodeBSkip(addr, &d.mbs[addr], qpY)
+		d.decodeBSkip(addr, &d.mbs[addr], qpY, known)
 
 		return
 	}
 
-	d.decodePSkip(addr, &d.mbs[addr], qpY)
+	d.decodePSkip(addr, &d.mbs[addr], qpY, known)
 }
 
 // inferField is the mb_field_decoding_flag inference of 7.4.4.
@@ -1103,10 +1103,10 @@ func (d *Decoder) refPOC(idx int8, list int) int32 {
 	return d.refEntry(&tmp, list, idx).poc
 }
 
-func (d *Decoder) decodePSkip(addr int32, mb *mbInfo, qpY int32) {
+func (d *Decoder) decodePSkip(addr int32, mb *mbInfo, qpY int32, known *neighbors) {
 	*mb = mbInfo{sliceID: d.sliceID, typ: mbTypePSkip, qpY: int8(qpY), field: d.curField}
 
-	n := d.mbNeighbors(addr)
+	n := d.neighborsOr(known, addr)
 	mv := d.skipMV(&n, addr)
 
 	d.clearMV(addr, 0, 0, 16, 16)

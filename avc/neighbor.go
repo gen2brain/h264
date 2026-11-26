@@ -38,6 +38,14 @@ func (d *Decoder) mbNeighbors(addr int32) neighbors {
 	return d.neighborsFor(addr, false)
 }
 
+func (d *Decoder) neighborsOr(known *neighbors, addr int32) neighbors {
+	if known != nil {
+		return *known
+	}
+
+	return d.mbNeighbors(addr)
+}
+
 func (d *Decoder) neighborsFor(addr int32, deblock bool) neighbors {
 	w := d.mbWidth
 

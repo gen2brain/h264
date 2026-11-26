@@ -457,10 +457,10 @@ func (d *Decoder) listIndexOf(addr int32, list int, ref int32) int8 {
 	return -1
 }
 
-func (d *Decoder) decodeBSkip(addr int32, mb *mbInfo, qpY int32) {
+func (d *Decoder) decodeBSkip(addr int32, mb *mbInfo, qpY int32, known *neighbors) {
 	*mb = mbInfo{sliceID: d.sliceID, typ: mbTypeBSkip, qpY: int8(qpY), field: d.curField}
 
-	n := d.mbNeighbors(addr)
+	n := d.neighborsOr(known, addr)
 
 	if d.directSpatialMV {
 		d.directSpatial(addr, &n, 0, 0, 16, 16)

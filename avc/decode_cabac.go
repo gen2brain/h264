@@ -99,8 +99,14 @@ func (d *Decoder) decodeSliceDataCABAC(nal NALUnit, h *SliceHeader) error {
 
 		d.mbs[addr] = mbInfo{sliceID: d.sliceID, field: d.curField}
 
+		var known *neighbors
+
 		if h.SliceType != SliceI {
 			n := d.mbNeighbors(addr)
+
+			if !d.mbaff {
+				known = &n
+			}
 
 			base := ctxMbSkipP
 			if h.SliceType == SliceB {
@@ -129,7 +135,7 @@ func (d *Decoder) decodeSliceDataCABAC(nal NALUnit, h *SliceHeader) error {
 					skipTop = -1
 				}
 
-				d.decodeSkip(addr, h, qpY)
+				d.decodeSkip(addr, h, qpY, known)
 				d.mbs[addr].skipped = true
 			}
 		} else {
@@ -144,7 +150,7 @@ func (d *Decoder) decodeSliceDataCABAC(nal NALUnit, h *SliceHeader) error {
 				skipTop = -1
 			}
 
-			if err := d.decodeMacroblockCABAC(ca, h, addr, &qpY, &res); err != nil {
+			if err := d.decodeMacroblockCABAC(ca, h, addr, &qpY, &res, known); err != nil {
 				return err
 			}
 		}
@@ -171,7 +177,7 @@ func (d *Decoder) decodeSliceDataCABAC(nal NALUnit, h *SliceHeader) error {
 func (d *Decoder) decodeSkipPair(addr int32, h *SliceHeader, qpY int32) {
 	d.mbs[addr].field = d.curField
 
-	d.decodeSkip(addr, h, qpY)
+	d.decodeSkip(addr, h, qpY, nil)
 	d.mbs[addr].skipped = true
 }
 
@@ -189,12 +195,12 @@ func (d *Decoder) skipFlagInc(n *neighbors) int {
 	return inc
 }
 
-func (d *Decoder) decodeMacroblockCABAC(ca *cabac, h *SliceHeader, addr int32, qpY *int32, res *mbResidual) error {
+func (d *Decoder) decodeMacroblockCABAC(ca *cabac, h *SliceHeader, addr int32, qpY *int32, res *mbResidual, known *neighbors) error {
 	mb := &d.mbs[addr]
 
 	d.startMB(addr)
 
-	n := d.mbNeighbors(addr)
+	n := d.neighborsOr(known, addr)
 
 	intra := h.SliceType == SliceI
 
