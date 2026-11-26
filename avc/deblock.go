@@ -413,7 +413,7 @@ func (d *Decoder) deblockPicture(slices []sliceParams) {
 
 // deblockRange filters the macroblocks of [first, end).
 func (d *Decoder) deblockRange(slices []sliceParams, first, end int32) {
-	if d.cur.Y16 != nil {
+	if d.cur.Y16 != nil && d.mbaff {
 		for addr := first; addr < end; addr++ {
 			if d.mbs[addr].sliceID == noSlice {
 				continue
@@ -851,11 +851,10 @@ func (d *Decoder) deblockMBFrame(addr int32, sp *sliceParams) {
 		if any := d.edgeStrengths(&bs, addr-1, addr, mb, coded, true); any != 0 {
 			e := d.edgePair(addr-1, addr, sp)
 
-			filterLumaEdge(pic.Y, qBase, -1, pic.StrideY, &bs, &e[0])
+			lumaEdge(pic, qBase, -1, pic.StrideY, &bs, &e[0])
 
 			if chroma {
-				d.filterChromaMbEdge(pic.Cb, qc, -1, pic.StrideC, &bs, &e[0], true)
-				d.filterChromaMbEdge(pic.Cr, qc, -1, pic.StrideC, &bs, &e[1], true)
+				d.chromaEdges(pic, qc, -1, pic.StrideC, &bs, &e, true)
 			}
 		}
 	}
@@ -872,11 +871,10 @@ func (d *Decoder) deblockMBFrame(addr int32, sp *sliceParams) {
 		if any := d.edgeStrengths(&bs, addr-d.mbWidth, addr, mb, coded, false); any != 0 {
 			e := d.edgePair(addr-d.mbWidth, addr, sp)
 
-			filterLumaEdge(pic.Y, qBase, -pic.StrideY, 1, &bs, &e[0])
+			lumaEdge(pic, qBase, -pic.StrideY, 1, &bs, &e[0])
 
 			if chroma {
-				filterChromaEdge(pic.Cb, qc, -pic.StrideC, 1, &bs, &e[0])
-				filterChromaEdge(pic.Cr, qc, -pic.StrideC, 1, &bs, &e[1])
+				d.chromaEdges(pic, qc, -pic.StrideC, 1, &bs, &e, false)
 			}
 		}
 	}
@@ -1170,7 +1168,7 @@ func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, sp *slicePa
 				o = base + edge*p.StrideY
 			}
 
-			filterLumaEdge(p.Y, o, lp, lline, bs, &e[0])
+			lumaEdge(p, o, lp, lline, bs, &e[0])
 		}
 
 		if !chroma || edge&(4<<shift-1) != 0 {
@@ -1182,9 +1180,30 @@ func (d *Decoder) deblockInner(addr int32, mb *mbInfo, lay mbLayout, sp *slicePa
 			co = cbase + (edge>>shift)*p.StrideC
 		}
 
-		d.filterChromaMbEdge(p.Cb, co, cp, cline, bs, &e[0], vertical)
-		d.filterChromaMbEdge(p.Cr, co, cp, cline, bs, &e[1], vertical)
+		d.chromaEdges(p, co, cp, cline, bs, e, vertical)
 	}
+}
+
+func lumaEdge(p *Picture, off, pStep, step int, bs *[4]int32, e *edgeParams) {
+	if p.Y16 != nil {
+		filterLumaEdge16(p.Y16, off, pStep, step, bs, e)
+
+		return
+	}
+
+	filterLumaEdge(p.Y, off, pStep, step, bs, e)
+}
+
+func (d *Decoder) chromaEdges(p *Picture, off, pStep, step int, bs *[4]int32, e *[2]edgeParams, vertical bool) {
+	if p.Y16 != nil {
+		d.filterChromaMbEdge16(p.Cb16, off, pStep, step, bs, &e[0], vertical)
+		d.filterChromaMbEdge16(p.Cr16, off, pStep, step, bs, &e[1], vertical)
+
+		return
+	}
+
+	d.filterChromaMbEdge(p.Cb, off, pStep, step, bs, &e[0], vertical)
+	d.filterChromaMbEdge(p.Cr, off, pStep, step, bs, &e[1], vertical)
 }
 
 // filterChromaMbEdge is filterChromaEdge over a whole macroblock edge, which
