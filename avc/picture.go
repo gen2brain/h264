@@ -241,7 +241,7 @@ func (p *picPool) put(g picGeom, b picBufs) {
 	p.free = append(p.free, b)
 }
 
-func (p *picPool) get(g picGeom) picBufs {
+func (p *picPool) get(g picGeom, zero bool) picBufs {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -254,14 +254,16 @@ func (p *picPool) get(g picGeom) picBufs {
 		b := p.free[n-1]
 		p.free = p.free[:n-1]
 
-		clear(b.y)
-		clear(b.cb)
-		clear(b.cr)
-		clear(b.y16)
-		clear(b.cb16)
-		clear(b.cr16)
-		clear(b.col)
-		clear(b.colField)
+		if zero {
+			clear(b.y)
+			clear(b.cb)
+			clear(b.cr)
+			clear(b.y16)
+			clear(b.cb16)
+			clear(b.cr16)
+			clear(b.col)
+			clear(b.colField)
+		}
 
 		return b
 	}
@@ -326,11 +328,70 @@ func (d *Decoder) newPicture(s *SPS) *Picture {
 		p.CropY = unit * int(s.CropTop)
 	}
 
-	b := d.pool.get(p.geom())
+	b := d.pool.get(p.geom(), s.SeparateColourPlane)
 
 	p.Y, p.Cb, p.Cr = b.y, b.cb, b.cr
 	p.Y16, p.Cb16, p.Cr16 = b.y16, b.cb16, b.cr16
 	p.col, p.colW, p.colField = b.col, w/16, b.colField
 
 	return p
+}
+
+func zeroRect(q *Picture, x, y, w, h int, subW, subH uint) {
+	for r := range h {
+		o := (y+r)*q.StrideY + x
+
+		if q.Y16 != nil {
+			clear(q.Y16[o : o+w])
+		} else {
+			clear(q.Y[o : o+w])
+		}
+	}
+
+	if q.WidthC == 0 {
+		return
+	}
+
+	cx, cy, cw, ch := x>>subW, y>>subH, w>>subW, h>>subH
+
+	for r := range ch {
+		o := (cy+r)*q.StrideC + cx
+
+		if q.Y16 != nil {
+			clear(q.Cb16[o : o+cw])
+			clear(q.Cr16[o : o+cw])
+		} else {
+			clear(q.Cb[o : o+cw])
+			clear(q.Cr[o : o+cw])
+		}
+	}
+}
+
+func (p *Picture) zeroField(bottom int) {
+	f := p.field(bottom)
+
+	for r := range f.Height {
+		o := r * f.StrideY
+
+		if f.Y16 != nil {
+			clear(f.Y16[o : o+f.Width])
+		} else {
+			clear(f.Y[o : o+f.Width])
+		}
+	}
+
+	for r := range f.HeightC {
+		o := r * f.StrideC
+
+		if f.Y16 != nil {
+			clear(f.Cb16[o : o+f.WidthC])
+			clear(f.Cr16[o : o+f.WidthC])
+		} else {
+			clear(f.Cb[o : o+f.WidthC])
+			clear(f.Cr[o : o+f.WidthC])
+		}
+	}
+
+	clear(f.col)
+	clear(f.colField)
 }

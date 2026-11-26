@@ -378,8 +378,9 @@ type frameDecoder struct {
 	inner    [2]edgeParams
 	innerSet bool
 
-	prefix   int32
-	doneNext int32
+	prefix    int32
+	doneNext  int32
+	mbStarted int32
 
 	bufs frameBufs
 }
@@ -768,6 +769,8 @@ func (d *Decoder) runSlices() error {
 		d.savePlane()
 
 		if err != nil {
+			d.zeroStarted()
+
 			return err
 		}
 	}
@@ -1137,6 +1140,7 @@ func (d *Decoder) startPicture(s *SPS, h *SliceHeader, idr bool, refIDC uint8) {
 	}
 
 	d.prefix = 0
+	d.mbStarted = -1
 
 	d.selectPlane(0)
 
@@ -1169,7 +1173,10 @@ func (d *Decoder) dropPending() {
 		return
 	}
 
+	d.pending.zeroField(1 - d.pendingParity)
+
 	if p := d.pending.prog; p != nil {
+		p.publishDecoded(1-d.pendingParity, progressDone)
 		p.publish(1-d.pendingParity, progressDone)
 	}
 
@@ -1370,4 +1377,46 @@ func (d *Decoder) drain() {
 	for len(d.reorder) > 0 {
 		d.bump()
 	}
+}
+
+func (d *Decoder) fillMissing() {
+	total := d.mbWidth * d.mbHeight
+	if d.separate || d.prefix >= total {
+		return
+	}
+
+	for addr := d.prefix; addr < total; addr++ {
+		if d.mbs[addr].sliceID != noSlice {
+			continue
+		}
+
+		field := false
+
+		if d.mbaff {
+			if p := addr ^ 1; d.mbs[p].sliceID != noSlice {
+				field = d.mbs[p].field
+			}
+
+			d.curFrame.colField[addr] = field
+		}
+
+		l := d.layoutField(addr, field)
+		zeroRect(l.pic, l.x, l.y, 16, 16, d.subWShift, d.subHShift)
+		clear(d.mvs[addr*16 : addr*16+16])
+	}
+}
+
+func (d *Decoder) zeroStarted() {
+	addr := d.mbStarted
+	if d.separate || addr < 0 || addr >= d.mbWidth*d.mbHeight {
+		return
+	}
+
+	l := d.layout(addr)
+	zeroRect(l.pic, l.x, l.y, 16, 16, d.subWShift, d.subHShift)
+	clear(d.mvs[addr*16 : addr*16+16])
+}
+
+func (d *Decoder) zeroPart(x, y, w, h int) {
+	zeroRect(d.lay.pic, d.lay.x+x, d.lay.y+y, w, h, d.subWShift, d.subHShift)
 }

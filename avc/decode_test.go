@@ -169,7 +169,11 @@ func decodeStreamWith(data []byte, format string, threads int) ([]byte, string, 
 	return decodeNALsWith(SplitAnnexB(data), format, threads)
 }
 
-func decodeNALsWith(nals []NALUnit, format string, threads int) (out []byte, pixFmt string, err error) {
+func decodeNALsWith(nals []NALUnit, format string, threads int) ([]byte, string, error) {
+	return decodeNALsReleasing(nals, format, threads, false)
+}
+
+func decodeNALsReleasing(nals []NALUnit, format string, threads int, release bool) (out []byte, pixFmt string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panic: %v", r)
@@ -184,6 +188,10 @@ func decodeNALsWith(nals []NALUnit, format string, threads int) (out []byte, pix
 		}
 
 		out = append(out, planarAs(p, format)...)
+
+		if release {
+			p.Release()
+		}
 	}
 
 	for _, nal := range nals {
@@ -669,6 +677,145 @@ func TestSeedThreads(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSeedLostSlices(t *testing.T) {
+	for _, path := range seedStreams(t) {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			nals := SplitAnnexB(data)
+
+			var slices []int
+
+			for i, n := range nals {
+				if n.Type == NALSlice || n.Type == NALSliceIDR {
+					slices = append(slices, i)
+				}
+			}
+
+			for _, k := range []int{1, len(slices) / 2, len(slices) - 2} {
+				if k <= 0 || k >= len(slices) {
+					continue
+				}
+
+				cut := append(append([]NALUnit(nil), nals[:slices[k]]...), nals[slices[k]+1:]...)
+
+				done := make(chan struct{})
+
+				go func() {
+					decodePastErrors(cut, 4, false)
+					close(done)
+				}()
+
+				select {
+				case <-done:
+				case <-time.After(30 * time.Second):
+					t.Fatalf("slice %d dropped: threaded decode did not finish", k)
+				}
+			}
+		})
+	}
+}
+
+func TestSeedReuse(t *testing.T) {
+	for _, path := range seedStreams(t) {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			nals := SplitAnnexB(data)
+
+			var slices []int
+
+			for i, n := range nals {
+				if n.Type == NALSlice || n.Type == NALSliceIDR {
+					slices = append(slices, i)
+				}
+			}
+
+			cases := [][]NALUnit{nals}
+
+			for _, k := range []int{1, len(slices) / 2, len(slices) - 2} {
+				if k <= 0 || k >= len(slices) {
+					continue
+				}
+
+				cut := append(append([]NALUnit(nil), nals[:slices[k]]...), nals[slices[k]+1:]...)
+				cases = append(cases, cut)
+			}
+
+			threaded := len(cases)
+
+			if k := len(slices) / 2; k > 0 {
+				cut := append([]NALUnit(nil), nals...)
+				cut[slices[k]].RBSP = cut[slices[k]].RBSP[:len(cut[slices[k]].RBSP)*2/3]
+				cases = append(cases, cut)
+
+				for _, at := range []int{3, 2} {
+					for _, k := range []int{1, len(slices) / 2, len(slices) - 1} {
+						bad := append([]NALUnit(nil), nals...)
+						rbsp := append([]byte(nil), bad[slices[k]].RBSP...)
+
+						for i := len(rbsp) / at; i < len(rbsp)/at+16 && i < len(rbsp); i++ {
+							rbsp[i] = 0xff
+						}
+
+						bad[slices[k]].RBSP = rbsp
+						cases = append(cases, bad)
+					}
+				}
+			}
+
+			for c, stream := range cases {
+				for _, threads := range []int{1, 4} {
+					if threads > 1 && c >= threaded {
+						continue
+					}
+
+					fresh := decodePastErrors(stream, threads, false)
+					reused := decodePastErrors(stream, threads, true)
+
+					if !bytes.Equal(fresh, reused) {
+						t.Fatalf("case %d, %d threads: reused buffers differ at byte %d", c, threads, firstDiff(reused, fresh))
+					}
+				}
+			}
+		})
+	}
+}
+
+func decodePastErrors(nals []NALUnit, threads int, release bool) []byte {
+	d := Decoder{Threads: threads}
+
+	var out []byte
+
+	add := func(p *Picture) {
+		out = append(out, planarAs(p, "")...)
+
+		if release {
+			p.Release()
+		}
+	}
+
+	for _, nal := range nals {
+		pics, _ := d.DecodeNAL(nal)
+
+		for _, p := range pics {
+			add(p)
+		}
+	}
+
+	for _, p := range d.Flush() {
+		add(p)
+	}
+
+	return out
 }
 
 // TestNeighborCache checks that a neighbour served from the cache is the one

@@ -121,6 +121,8 @@ func (d *Decoder) predictPart8(addr int32, x, y, w, h int, m mvInfo) {
 	have1 := m.refIdx[1] >= 0 && r1.pic != nil
 
 	if !have0 && !have1 {
+		d.zeroPart(x, y, w, h)
+
 		return
 	}
 
@@ -208,6 +210,7 @@ func (d *Decoder) predictPartWide(addr int32, x, y, w, h int, m mvInfo) {
 	have0 := m.refIdx[0] >= 0 && r0.pic != nil
 	have1 := m.refIdx[1] >= 0 && r1.pic != nil
 	if !have0 && !have1 {
+		d.zeroPart(x, y, w, h)
 		return
 	}
 	if have0 != have1 {

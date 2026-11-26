@@ -13,6 +13,7 @@ type mbLayout struct {
 }
 
 func (d *Decoder) startMB(addr int32) {
+	d.mbStarted = addr
 	d.lay = d.layout(addr)
 	if d.mbaff {
 		d.curFrame.colField[addr] = d.mbs[addr].field
@@ -33,6 +34,10 @@ func (d *Decoder) startMB(addr int32) {
 }
 
 func (d *Decoder) layout(addr int32) mbLayout {
+	return d.layoutField(addr, d.mbs[addr].field)
+}
+
+func (d *Decoder) layoutField(addr int32, field bool) mbLayout {
 	if !d.mbaff {
 		p := d.mbPos[addr]
 
@@ -43,7 +48,7 @@ func (d *Decoder) layout(addr int32) mbLayout {
 	col, row := int(d.mbPos[pair].col), int(d.mbPos[pair].row)
 	parity := int(addr % 2)
 
-	if d.mbs[addr].field {
+	if field {
 		return mbLayout{pic: d.cur.field(parity), x: col * 16, y: row * 16}
 	}
 
@@ -743,6 +748,8 @@ func (d *Decoder) motionCompensate(r *refPic, x, y, w, h int, mv [2]int16, refId
 func (d *Decoder) motionCompensate8(r *refPic, x, y, w, h int, mv [2]int16, refIdx int8, list int) {
 	cur := d.lay.pic
 	if r.pic == nil {
+		d.zeroPart(x, y, w, h)
+
 		return
 	}
 
@@ -843,6 +850,7 @@ func (d *Decoder) motionCompensate444(r *refPic, cur *Picture, px, py, x, y, w, 
 func (d *Decoder) motionCompensateWide(r *refPic, x, y, w, h int, mv [2]int16, refIdx int8, list int) {
 	cur := d.lay.pic
 	if r.pic == nil {
+		d.zeroPart(x, y, w, h)
 		return
 	}
 	px, py := d.lay.x+x, d.lay.y+y

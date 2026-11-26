@@ -236,6 +236,8 @@ func (d *Decoder) workers() int {
 func (d *Decoder) decodeFrame() error {
 	err := d.runSlices()
 
+	d.fillMissing()
+
 	if err == nil && !d.noDeblock {
 		d.filterRest()
 	}
@@ -250,6 +252,7 @@ func (d *Decoder) decodeFrame() error {
 			parity = d.bottom
 		}
 
+		p.publishDecoded(parity, progressDone)
 		p.publish(parity, progressDone)
 	}
 
