@@ -1,6 +1,9 @@
 package avc
 
-import "bytes"
+import (
+	"bytes"
+	"io"
+)
 
 // NALType is the nal_unit_type field of a NAL unit header, Table 7-1.
 type NALType uint8
@@ -142,7 +145,11 @@ func unescape(data []byte) []byte {
 		return data
 	}
 
-	rbsp := make([]byte, 0, len(data))
+	return unescapeTo(make([]byte, 0, len(data)), data)
+}
+
+func unescapeTo(rbsp, data []byte) []byte {
+	rbsp = rbsp[:0]
 
 	for i := 0; i < len(data); {
 		if i+2 < len(data) && data[i] == 0 && data[i+1] == 0 && data[i+2] == 3 {
@@ -157,4 +164,127 @@ func unescape(data []byte) []byte {
 	}
 
 	return rbsp
+}
+
+const maxNALSize = 1 << 26
+
+// NALReader reads NAL units from an Annex B byte stream.
+type NALReader struct {
+	r     io.Reader
+	buf   []byte
+	start int
+	scan  int
+	found bool
+	err   error
+	rbsp  []byte
+	limit int
+}
+
+// NewNALReader reads from r, holding about one NAL unit in memory.
+func NewNALReader(r io.Reader) *NALReader {
+	return &NALReader{r: r, limit: maxNALSize}
+}
+
+func (r *NALReader) fill() bool {
+	if r.err != nil {
+		return false
+	}
+
+	if r.start > 0 && r.start >= len(r.buf)/2 {
+		n := copy(r.buf, r.buf[r.start:])
+		r.buf = r.buf[:n]
+		r.scan -= r.start
+		r.start = 0
+	}
+
+	if len(r.buf) == cap(r.buf) {
+		r.buf = append(r.buf, make([]byte, max(4096, len(r.buf)))...)[:len(r.buf)]
+	}
+
+	n, err := r.r.Read(r.buf[len(r.buf):cap(r.buf)])
+	r.buf = r.buf[:len(r.buf)+n]
+
+	if err != nil {
+		r.err = err
+	}
+
+	return n > 0 || err == nil
+}
+
+// Next is the next NAL unit, valid until the next call; io.EOF after the last.
+func (r *NALReader) Next() (NALUnit, error) {
+	for !r.found {
+		next, _, ok := startCode(r.buf, r.scan)
+		if ok {
+			r.start, r.scan, r.found = next, next, true
+
+			break
+		}
+
+		r.scan = max(len(r.buf)-2, 0)
+		r.start = r.scan
+
+		if !r.fill() {
+			return NALUnit{}, r.final()
+		}
+	}
+
+	for {
+		next, sc, ok := startCode(r.buf, r.scan)
+
+		if !ok && len(r.buf)-r.start > r.limit {
+			r.found = false
+			r.scan = max(len(r.buf)-2, r.start)
+
+			return NALUnit{}, errInvalidf("NAL unit of more than %d bytes", r.limit)
+		}
+
+		if !ok {
+			r.scan = max(len(r.buf)-2, r.start)
+
+			if r.fill() {
+				continue
+			}
+		}
+
+		end := len(r.buf)
+		if ok {
+			end = sc
+			for end > r.start && r.buf[end-1] == 0 {
+				end--
+			}
+		}
+
+		data := r.buf[r.start:end]
+
+		if ok {
+			r.start, r.scan = next, next
+		} else {
+			r.start, r.scan, r.found = len(r.buf), len(r.buf), false
+		}
+
+		if len(data) == 0 || data[0]&0x80 != 0 {
+			if !ok {
+				return NALUnit{}, r.final()
+			}
+
+			continue
+		}
+
+		rbsp := data[1:]
+		if bytes.Contains(rbsp, []byte{0, 0, 3}) {
+			r.rbsp = unescapeTo(r.rbsp, rbsp)
+			rbsp = r.rbsp
+		}
+
+		return NALUnit{Type: NALType(data[0] & 0x1f), RefIDC: data[0] >> 5 & 0x03, RBSP: rbsp}, nil
+	}
+}
+
+func (r *NALReader) final() error {
+	if r.err == io.EOF || r.err == nil {
+		return io.EOF
+	}
+
+	return r.err
 }
