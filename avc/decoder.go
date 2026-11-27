@@ -467,6 +467,16 @@ func (d *Decoder) Flush() []*Picture {
 	return d.out
 }
 
+// Reset drops held pictures and references; parameter sets are kept.
+func (d *Decoder) Reset() {
+	for _, p := range d.Flush() {
+		p.Release()
+	}
+
+	d.buf.reset()
+	d.takeFailed()
+}
+
 func peekPPSSeqID(rbsp []byte) uint32 {
 	var c getBits
 

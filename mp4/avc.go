@@ -79,6 +79,9 @@ type Video struct {
 	bottom   bool
 	frameNum uint32
 	planes   uint8
+
+	seeking bool
+	from    time.Duration
 }
 
 // NewVideo prepares the AVC track t for decoding.
@@ -95,6 +98,53 @@ func NewVideo(t *Track) (*Video, error) {
 	}, nil
 }
 
+// Seek makes Next continue with the first picture at or after t.
+func (v *Video) Seek(t time.Duration) error {
+	n := v.track.Len()
+	if n == 0 {
+		return errInvalidf("track %d has no samples", v.track.ID)
+	}
+
+	key, first := -1, -1
+
+	for i := range n {
+		s := v.track.Info(i)
+		if !s.Key {
+			continue
+		}
+
+		if first < 0 {
+			first = i
+		}
+
+		if v.track.Time(s.PTS) <= t {
+			key = i
+		}
+	}
+
+	if key < 0 {
+		key = max(first, 0)
+	}
+
+	for _, p := range v.out {
+		p.Release()
+	}
+
+	v.Decoder.Reset()
+
+	v.next = key
+	v.entry = -1
+	v.out = v.out[:0]
+	v.pts = v.pts[:0]
+	v.done = false
+	v.err = nil
+	v.pending, v.bottom, v.frameNum, v.planes = false, false, 0, 0
+	v.from = t
+	v.seeking = true
+
+	return nil
+}
+
 // Track is the track being decoded.
 func (v *Video) Track() *Track {
 	return v.track
@@ -103,6 +153,19 @@ func (v *Video) Track() *Track {
 // Next is the next picture in display order and its presentation time. It
 // returns io.EOF after the last one; after an error it returns that error.
 func (v *Video) Next() (*avc.Picture, time.Duration, error) {
+	for {
+		p, at, err := v.take()
+		if err != nil || !v.seeking || at >= v.from {
+			v.seeking = false
+
+			return p, at, err
+		}
+
+		p.Release()
+	}
+}
+
+func (v *Video) take() (*avc.Picture, time.Duration, error) {
 	if v.err != nil {
 		return nil, 0, v.err
 	}

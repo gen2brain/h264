@@ -1819,3 +1819,51 @@ func TestSequenceChangeInsidePicture(t *testing.T) {
 		}
 	}
 }
+
+func TestReset(t *testing.T) {
+	for _, name := range []string{"slices4_cavlc.264", "b_pyramid.264", "paff_mbaff_b.264"} {
+		path := filepath.Join("testdata", name)
+
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		nals := SplitAnnexB(data)
+		want := decodePastErrors(nals, 1, false)
+
+		for c, damaged := range damagedStreams(t, path) {
+			for _, threads := range []int{1, 4} {
+				d := Decoder{Threads: threads}
+
+				for _, n := range damaged[:len(damaged)*2/3] {
+					d.DecodeNAL(n)
+				}
+
+				d.Reset()
+
+				var got []byte
+
+				for i, n := range nals {
+					pics, err := d.DecodeNAL(n)
+					if err != nil {
+						t.Fatalf("%s case %d, %d threads, NAL %d after Reset: %v", name, c, threads, i, err)
+					}
+
+					for _, p := range pics {
+						got = append(got, planarAs(p, "")...)
+					}
+				}
+
+				for _, p := range d.Flush() {
+					got = append(got, planarAs(p, "")...)
+				}
+
+				if !bytes.Equal(got, want) {
+					t.Fatalf("%s case %d, %d threads: output after Reset differs from a fresh decoder at byte %d",
+						name, c, threads, firstDiff(got, want))
+				}
+			}
+		}
+	}
+}

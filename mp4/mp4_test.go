@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gen2brain/h264/avc"
+	"math/rand/v2"
 )
 
 func testFiles(t testing.TB) []string {
@@ -1064,4 +1065,100 @@ func annexBPictures(t *testing.T, name string) [][]byte {
 	}
 
 	return pics
+}
+
+type shownPicture struct {
+	at  time.Duration
+	sum [16]byte
+}
+
+func linearPictures(t *testing.T, f *File, threads int) []shownPicture {
+	t.Helper()
+
+	v, err := NewVideo(f.Video())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	v.Decoder.Threads = threads
+
+	var out []shownPicture
+
+	for {
+		p, at, err := v.Next()
+		if err == io.EOF {
+			return out
+		}
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		out = append(out, shownPicture{at, md5.Sum(picturePlanes(p))})
+		p.Release()
+	}
+}
+
+func TestSeek(t *testing.T) {
+	for _, path := range testFiles(t) {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			f := open(t, path)
+			track := f.Video()
+
+			for _, threads := range []int{1, 4} {
+				all := linearPictures(t, f, threads)
+
+				targets := []time.Duration{all[0].at - time.Second, all[len(all)-1].at + time.Second}
+
+				for i, p := range all {
+					targets = append(targets, p.at, p.at+time.Millisecond)
+
+					if i > 0 {
+						targets = append(targets, (all[i-1].at+p.at)/2)
+					}
+				}
+
+				rng := rand.New(rand.NewPCG(uint64(len(all)), uint64(threads)))
+				rng.Shuffle(len(targets), func(i, j int) { targets[i], targets[j] = targets[j], targets[i] })
+
+				v, err := NewVideo(track)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				v.Decoder.Threads = threads
+
+				for _, at := range targets {
+					if err := v.Seek(at); err != nil {
+						t.Fatal(err)
+					}
+
+					from := sort.Search(len(all), func(i int) bool { return all[i].at >= at })
+
+					for k := from; k < min(from+3, len(all)); k++ {
+						p, got, err := v.Next()
+						if err != nil {
+							t.Fatalf("%d threads, seek to %v, picture %d: %v", threads, at, k-from, err)
+						}
+
+						if got != all[k].at {
+							t.Fatalf("%d threads, seek to %v: picture at %v, want %v", threads, at, got, all[k].at)
+						}
+
+						if sum := md5.Sum(picturePlanes(p)); sum != all[k].sum {
+							t.Fatalf("%d threads, seek to %v: picture at %v differs from a decode from the start", threads, at, got)
+						}
+
+						p.Release()
+					}
+
+					if from == len(all) {
+						if _, _, err := v.Next(); err != io.EOF {
+							t.Fatalf("%d threads, seek past the end to %v: %v, want io.EOF", threads, at, err)
+						}
+					}
+				}
+			}
+		})
+	}
 }
