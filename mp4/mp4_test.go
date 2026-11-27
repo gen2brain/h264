@@ -115,7 +115,7 @@ func picturePlanes(p *avc.Picture) []byte {
 func frameLines(t testing.TB, f *File) []string {
 	t.Helper()
 
-	v, err := NewVideo(f.Video())
+	v, err := avc.NewVideo(f.Video())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,6 +292,23 @@ func TestAgainstFFmpeg(t *testing.T) {
 	}
 }
 
+type countedSamples struct {
+	*Track
+	times, reads int
+}
+
+func (c *countedSamples) SampleTime(i int) (time.Duration, bool) {
+	c.times++
+
+	return c.Track.SampleTime(i)
+}
+
+func (c *countedSamples) SampleData(i int, buf []byte) ([]byte, []byte, error) {
+	c.reads++
+
+	return c.Track.SampleData(i, buf)
+}
+
 func TestFieldSamples(t *testing.T) {
 	want := annexBPictures(t, "paff_mbaff_b.264")
 
@@ -301,7 +318,9 @@ func TestFieldSamples(t *testing.T) {
 		t.Fatalf("%d samples, want one per field or frame, 7", n)
 	}
 
-	v, err := NewVideo(f.Video())
+	counted := &countedSamples{Track: f.Video()}
+
+	v, err := avc.NewVideo(counted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,8 +348,8 @@ func TestFieldSamples(t *testing.T) {
 		times = append(times, pts)
 	}
 
-	if len(v.pts) != 0 {
-		t.Errorf("%d presentation times left over: a second field took one", len(v.pts))
+	if counted.times != len(times) {
+		t.Errorf("%d presentation times taken for %d pictures: a second field took one", counted.times, len(times))
 	}
 
 	for i := 1; i < len(times); i++ {
@@ -369,7 +388,7 @@ func exercise(data []byte) {
 		}
 	}
 
-	v, err := NewVideo(f.Video())
+	v, err := avc.NewVideo(f.Video())
 	if err != nil {
 		return
 	}
@@ -543,12 +562,17 @@ func TestRefusals(t *testing.T) {
 		t.Error("an encrypted entry is offered as AVC video")
 	}
 
-	if _, err := NewVideo(f.Tracks[0]); !errors.Is(err, ErrUnsupported) {
+	if _, err := avc.NewVideo(f.Tracks[0]); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("decoding an encrypted entry: %v", err)
 	}
 
-	if _, err := openBytes(t, box("moov", trak(1, selfDref(), visualEntry("avc1", box("avcC", []byte{2})), tables...))); !errors.Is(err, ErrInvalid) {
-		t.Errorf("a bad avcC: %v", err)
+	f, err = openBytes(t, append(box("mdat", []byte("data")), box("moov", trak(1, selfDref(), visualEntry("avc1", box("avcC", []byte{2})), tables...))...))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := avc.NewVideo(f.Video()); !errors.Is(err, avc.ErrUnsupported) {
+		t.Errorf("decoding with a bad avcC: %v", err)
 	}
 
 	if _, err := openBytes(t, box("ftyp", []byte("isom"), u32s(0))); !errors.Is(err, ErrInvalid) {
@@ -672,7 +696,9 @@ func TestStickyError(t *testing.T) {
 	s := f.Video().Info(3)
 	copy(data[s.Offset:], []byte{0x7f, 0xff, 0xff, 0xff})
 
-	v, err := NewVideo(f.Video())
+	counted := &countedSamples{Track: f.Video()}
+
+	v, err := avc.NewVideo(counted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -687,14 +713,14 @@ func TestStickyError(t *testing.T) {
 		}
 	}
 
-	if !errors.Is(first, ErrInvalid) {
+	if !errors.Is(first, avc.ErrInvalid) {
 		t.Fatalf("a corrupt NAL length: %v", first)
 	}
 
-	next := v.next
+	reads := counted.reads
 
-	if _, _, err := v.Next(); err != first || v.next != next {
-		t.Errorf("after an error Next returned %v and moved from sample %d to %d", err, next, v.next)
+	if _, _, err := v.Next(); err != first || counted.reads != reads {
+		t.Errorf("after an error Next returned %v and read %d more samples", err, counted.reads-reads)
 	}
 }
 
@@ -962,7 +988,9 @@ func TestFieldLayouts(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			v, err := NewVideo(f.Video())
+			counted := &countedSamples{Track: f.Video()}
+
+			v, err := avc.NewVideo(counted)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -986,8 +1014,8 @@ func TestFieldLayouts(t *testing.T) {
 				n++
 			}
 
-			if n != len(want) || len(v.pts) != 0 {
-				t.Errorf("%d pictures of %d, %d presentation times left", n, len(want), len(v.pts))
+			if n != len(want) || counted.times != n {
+				t.Errorf("%d pictures of %d, %d presentation times taken", n, len(want), counted.times)
 			}
 		})
 	}
@@ -1008,7 +1036,9 @@ func TestRedundantSlices(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	v, err := NewVideo(f.Video())
+	counted := &countedSamples{Track: f.Video()}
+
+	v, err := avc.NewVideo(counted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1032,8 +1062,8 @@ func TestRedundantSlices(t *testing.T) {
 		n++
 	}
 
-	if n != len(want) || len(v.pts) != 0 {
-		t.Errorf("%d pictures of %d, %d presentation times left", n, len(want), len(v.pts))
+	if n != len(want) || counted.times != n {
+		t.Errorf("%d pictures of %d, %d presentation times taken", n, len(want), counted.times)
 	}
 }
 
@@ -1075,7 +1105,7 @@ type shownPicture struct {
 func linearPictures(t *testing.T, f *File, threads int) []shownPicture {
 	t.Helper()
 
-	v, err := NewVideo(f.Video())
+	v, err := avc.NewVideo(f.Video())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1121,7 +1151,7 @@ func TestSeek(t *testing.T) {
 				rng := rand.New(rand.NewPCG(uint64(len(all)), uint64(threads)))
 				rng.Shuffle(len(targets), func(i, j int) { targets[i], targets[j] = targets[j], targets[i] })
 
-				v, err := NewVideo(track)
+				v, err := avc.NewVideo(track)
 				if err != nil {
 					t.Fatal(err)
 				}

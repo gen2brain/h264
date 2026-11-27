@@ -1,6 +1,6 @@
 /*
 Package mp4 reads the tracks and samples of an ISO base media file (MP4, M4V,
-MOV) and decodes its AVC video with package avc.
+MOV). [avc.NewVideo] decodes an AVC track.
 
 [Open] indexes a file without reading its media data. Every track is listed,
 whatever its codec, and a fragmented file is indexed the same way as one whose
@@ -12,7 +12,7 @@ difference.
 		return err
 	}
 
-	v, err := mp4.NewVideo(f.Video())
+	v, err := avc.NewVideo(f.Video())
 	if err != nil {
 		return err
 	}
@@ -135,9 +135,6 @@ type SampleEntry struct {
 
 	// Channels and SampleRate are set for an audio entry.
 	Channels, SampleRate int
-
-	// AVC is the parsed configuration of an avc1 or avc3 entry.
-	AVC *AVCConfig
 
 	external  bool
 	encrypted bool
@@ -276,7 +273,11 @@ func (f *File) parseFtyp(b []byte) {
 // Video is the first track whose first sample entry is AVC, or nil.
 func (f *File) Video() *Track {
 	for _, t := range f.Tracks {
-		if t.Handler == "vide" && len(t.Entries) > 0 && t.Entries[0].AVC != nil {
+		if t.Handler != "vide" || len(t.Entries) == 0 {
+			continue
+		}
+
+		if e := &t.Entries[0]; (e.Codec == "avc1" || e.Codec == "avc3") && e.ConfigType == "avcC" {
 			return t
 		}
 	}
@@ -305,9 +306,30 @@ func (f *File) fits(n int, size uint32) bool {
 	return hi == 0 && lo <= f.src.size
 }
 
-// Len is the number of samples in the track.
+// Len is the number of samples in the track, 0 for a nil track.
 func (t *Track) Len() int {
+	if t == nil {
+		return 0
+	}
+
 	return len(t.samples)
+}
+
+// SampleTime is the presentation time of sample i and whether it is a sync sample.
+func (t *Track) SampleTime(i int) (time.Duration, bool) {
+	s := t.Info(i)
+
+	return t.Time(s.PTS), s.Key
+}
+
+// SampleData is the data of sample i, read into buf when it fits, and its entry's configuration.
+func (t *Track) SampleData(i int, buf []byte) (data, config []byte, err error) {
+	s, err := t.ReadSample(i, buf)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return s.Data, t.Entries[s.Entry].Config, nil
 }
 
 // Info is sample i without its data. It panics unless 0 <= i < Len.

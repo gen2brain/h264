@@ -1,79 +1,36 @@
-package mp4
+package avc
 
 import (
+	"bytes"
 	"io"
 	"slices"
 	"time"
-
-	"github.com/gen2brain/h264/avc"
 )
 
-// AVCConfig is an AVC decoder configuration record, ISO/IEC 14496-15 5.3.2.1.
-type AVCConfig struct {
-	Profile, Compatibility, Level uint8
-
-	// LengthSize is the size in bytes of the length before each NAL unit of a
-	// sample.
-	LengthSize int
-
-	// SPS and PPS are the parameter set NAL units, each with its header byte.
-	SPS, PPS [][]byte
+// Samples is a track of length-prefixed AVC samples, as a container indexes it.
+type Samples interface {
+	Len() int
+	SampleTime(i int) (pts time.Duration, key bool)
+	SampleData(i int, buf []byte) (data, config []byte, err error)
 }
 
-func parseAVCC(b []byte) (*AVCConfig, error) {
-	r := &reader{b: b}
-
-	if r.u8() != 1 {
-		return nil, errInvalidf("avcC version")
-	}
-
-	c := &AVCConfig{Profile: r.u8(), Compatibility: r.u8(), Level: r.u8()}
-	c.LengthSize = int(r.u8()&3) + 1
-
-	sets := func(n int) [][]byte {
-		var out [][]byte
-
-		for range n {
-			size := int(r.u16())
-
-			b := r.bytes(size)
-			if b == nil {
-				return nil
-			}
-
-			out = append(out, b)
-		}
-
-		return out
-	}
-
-	c.SPS = sets(int(r.u8() & 31))
-	c.PPS = sets(int(r.u8()))
-
-	if r.err || c.LengthSize == 3 {
-		return nil, errInvalidf("bad avcC")
-	}
-
-	return c, nil
-}
-
-// Video decodes an AVC track into pictures in display order, each with its
-// presentation time.
+// Video decodes a track of samples into pictures in display order.
 type Video struct {
 	// Decoder decodes the samples. Set its options before the first Next.
-	Decoder avc.Decoder
+	Decoder Decoder
 
-	track *Track
-	next  int
-	entry int
-	buf   []byte
-	pts   []int64
-	out   []*avc.Picture
-	done  bool
-	err   error
+	src    Samples
+	next   int
+	buf    []byte
+	config []byte
+	length int
+	pts    []time.Duration
+	out    []*Picture
+	done   bool
+	err    error
 
-	sps map[uint32]*avc.SPS
-	pps map[uint32]*avc.PPS
+	sps map[uint32]*SPS
+	pps map[uint32]*PPS
 
 	pending  bool
 	bottom   bool
@@ -84,32 +41,32 @@ type Video struct {
 	from    time.Duration
 }
 
-// NewVideo prepares the AVC track t for decoding.
-func NewVideo(t *Track) (*Video, error) {
-	if t == nil || len(t.Entries) == 0 || t.Entries[0].AVC == nil {
+// NewVideo prepares s for decoding; it fails unless the first sample has an AVC configuration.
+func NewVideo(s Samples) (*Video, error) {
+	if s.Len() == 0 {
 		return nil, errUnsupportedf("not an AVC track")
 	}
 
-	return &Video{
-		track: t,
-		entry: -1,
-		sps:   map[uint32]*avc.SPS{},
-		pps:   map[uint32]*avc.PPS{},
-	}, nil
+	_, config, err := s.SampleData(0, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if _, err := ParseConfig(config); err != nil {
+		return nil, errUnsupportedf("not an AVC track")
+	}
+
+	return &Video{src: s, sps: map[uint32]*SPS{}, pps: map[uint32]*PPS{}}, nil
 }
 
 // Seek makes Next continue with the first picture at or after t.
 func (v *Video) Seek(t time.Duration) error {
-	n := v.track.Len()
-	if n == 0 {
-		return errInvalidf("track %d has no samples", v.track.ID)
-	}
-
+	n := v.src.Len()
 	key, first := -1, -1
 
 	for i := range n {
-		s := v.track.Info(i)
-		if !s.Key {
+		at, isKey := v.src.SampleTime(i)
+		if !isKey {
 			continue
 		}
 
@@ -117,7 +74,7 @@ func (v *Video) Seek(t time.Duration) error {
 			first = i
 		}
 
-		if v.track.Time(s.PTS) <= t {
+		if at <= t {
 			key = i
 		}
 	}
@@ -133,7 +90,7 @@ func (v *Video) Seek(t time.Duration) error {
 	v.Decoder.Reset()
 
 	v.next = key
-	v.entry = -1
+	v.config = nil
 	v.out = v.out[:0]
 	v.pts = v.pts[:0]
 	v.done = false
@@ -145,14 +102,8 @@ func (v *Video) Seek(t time.Duration) error {
 	return nil
 }
 
-// Track is the track being decoded.
-func (v *Video) Track() *Track {
-	return v.track
-}
-
-// Next is the next picture in display order and its presentation time. It
-// returns io.EOF after the last one; after an error it returns that error.
-func (v *Video) Next() (*avc.Picture, time.Duration, error) {
+// Next is the next picture and its presentation time; io.EOF after the last.
+func (v *Video) Next() (*Picture, time.Duration, error) {
 	for {
 		p, at, err := v.take()
 		if err != nil || !v.seeking || at >= v.from {
@@ -165,7 +116,7 @@ func (v *Video) Next() (*avc.Picture, time.Duration, error) {
 	}
 }
 
-func (v *Video) take() (*avc.Picture, time.Duration, error) {
+func (v *Video) take() (*Picture, time.Duration, error) {
 	if v.err != nil {
 		return nil, 0, v.err
 	}
@@ -175,7 +126,7 @@ func (v *Video) take() (*avc.Picture, time.Duration, error) {
 			return nil, 0, io.EOF
 		}
 
-		if v.next == v.track.Len() {
+		if v.next == v.src.Len() {
 			v.out = v.Decoder.Flush()
 			v.done = true
 
@@ -192,7 +143,7 @@ func (v *Video) take() (*avc.Picture, time.Duration, error) {
 	}
 
 	if len(v.pts) == 0 {
-		v.err = errInvalidf("a picture that no sample of track %d starts", v.track.ID)
+		v.err = errInvalidf("a picture that no sample starts")
 
 		return nil, 0, v.err
 	}
@@ -203,52 +154,53 @@ func (v *Video) take() (*avc.Picture, time.Duration, error) {
 	pts := v.pts[0]
 	v.pts = v.pts[1:]
 
-	return p, v.track.Time(pts), nil
+	return p, pts, nil
 }
 
 func (v *Video) feed(i int) error {
-	s, err := v.track.ReadSample(i, v.buf)
+	data, config, err := v.src.SampleData(i, v.buf)
 	if err != nil {
 		return err
 	}
 
-	v.buf = s.Data
+	v.buf = data
 
-	e := &v.track.Entries[s.Entry]
-	if e.AVC == nil {
-		return errUnsupportedf("sample %d is described as %s", i, e.Codec)
-	}
+	if v.config == nil || !bytes.Equal(config, v.config) {
+		c, err := ParseConfig(config)
+		if err != nil {
+			return errUnsupportedf("sample %d has no AVC configuration", i)
+		}
 
-	if s.Entry != v.entry {
-		for _, set := range slices.Concat(e.AVC.SPS, e.AVC.PPS) {
-			if nal, ok := avc.ParseNAL(set); ok {
+		for _, set := range slices.Concat(c.SPS, c.PPS) {
+			if nal, ok := ParseNAL(set); ok {
 				if err := v.decode(nal); err != nil {
 					return err
 				}
 			}
 		}
 
-		v.entry = s.Entry
+		v.config = append(v.config[:0], config...)
+		v.length = c.LengthSize
 	}
 
 	started := false
 
-	for b := s.Data; len(b) > 0; {
-		if len(b) < e.AVC.LengthSize {
+	for b := data; len(b) > 0; {
+		if len(b) < v.length {
 			return errInvalidf("sample %d ends inside a NAL unit length", i)
 		}
 
 		var n uint64
-		for _, c := range b[:e.AVC.LengthSize] {
+		for _, c := range b[:v.length] {
 			n = n<<8 | uint64(c)
 		}
 
-		b = b[e.AVC.LengthSize:]
+		b = b[v.length:]
 		if n > uint64(len(b)) {
 			return errInvalidf("sample %d has a NAL unit of %d bytes in %d", i, n, len(b))
 		}
 
-		nal, ok := avc.ParseNAL(b[:n])
+		nal, ok := ParseNAL(b[:n])
 		b = b[n:]
 
 		if !ok {
@@ -265,7 +217,7 @@ func (v *Video) feed(i int) error {
 	}
 
 	if started {
-		pts := s.PTS
+		pts, _ := v.src.SampleTime(i)
 		k, _ := slices.BinarySearch(v.pts, pts)
 		v.pts = slices.Insert(v.pts, k, pts)
 	}
@@ -273,15 +225,15 @@ func (v *Video) feed(i int) error {
 	return nil
 }
 
-func (v *Video) decode(nal avc.NALUnit) error {
+func (v *Video) decode(nal NALUnit) error {
 	switch nal.Type {
-	case avc.NALSPS:
-		if s, err := avc.ParseSPS(nal.RBSP); err == nil {
+	case NALSPS:
+		if s, err := ParseSPS(nal.RBSP); err == nil {
 			v.sps[s.ID] = s
 		}
-	case avc.NALPPS:
+	case NALPPS:
 		if sps := v.sps[peekUE(nal.RBSP, 1)]; sps != nil {
-			if p, err := avc.ParsePPS(nal.RBSP, sps); err == nil {
+			if p, err := ParsePPS(nal.RBSP, sps); err == nil {
 				v.pps[p.ID] = p
 			}
 		}
@@ -293,7 +245,7 @@ func (v *Video) decode(nal avc.NALUnit) error {
 	return err
 }
 
-func (v *Video) startsPicture(nal avc.NALUnit) bool {
+func (v *Video) startsPicture(nal NALUnit) bool {
 	if peekUE(nal.RBSP, 0) != 0 {
 		return false
 	}
@@ -308,7 +260,7 @@ func (v *Video) startsPicture(nal avc.NALUnit) bool {
 		return true
 	}
 
-	h, err := avc.ParseSliceHeader(nal.RBSP, nal, sps, pps)
+	h, err := ParseSliceHeader(nal.RBSP, nal, sps, pps)
 	if err != nil {
 		return true
 	}
@@ -329,7 +281,7 @@ func (v *Video) startsPicture(nal avc.NALUnit) bool {
 		v.planes = plane
 	}
 
-	idr := nal.Type == avc.NALSliceIDR
+	idr := nal.Type == NALSliceIDR
 
 	if h.FieldPic && v.pending && !idr && v.bottom != h.BottomField && v.frameNum == h.FrameNum {
 		v.pending = false

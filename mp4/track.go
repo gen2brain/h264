@@ -388,15 +388,6 @@ func (t *Track) parseEntry(typ string, b []byte, external []bool) (SampleEntry, 
 		}
 	}
 
-	if (typ == "avc1" || typ == "avc3") && e.ConfigType == "avcC" {
-		c, err := parseAVCC(e.Config)
-		if err != nil {
-			return e, err
-		}
-
-		e.AVC = c
-	}
-
 	return e, nil
 }
 
