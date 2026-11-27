@@ -500,7 +500,7 @@ func shapeOf(s *SPS) seqShape {
 		chromaFormat: s.ChromaFormatIDC,
 		bitDepthY:    s.BitDepthY(),
 		bitDepthC:    s.BitDepthC(),
-		separate:     s.SeparateColourPlane,
+		separate:     s.SeparateColorPlane,
 		interlaced:   !s.FrameMbsOnly,
 	}
 }
@@ -553,7 +553,7 @@ func (d *Decoder) activate(s *SPS, p *PPS) error {
 	d.mbWidth = int32(w)
 	d.frameMbHeight = int32(h)
 
-	d.separate = s.SeparateColourPlane
+	d.separate = s.SeparateColorPlane
 
 	d.buf.maxRefFrames = max(int(s.MaxNumRefFrames), 1)
 
@@ -609,8 +609,8 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 	key := keyOf(h, nal, sps)
 
 	start := d.cur == nil || !d.haveLast || key.firstOfPicture(d.last)
-	if !start && h.FirstMbInSlice == 0 && sps.SeparateColourPlane {
-		start = d.planesSeen&(1<<h.ColourPlaneID) != 0
+	if !start && h.FirstMbInSlice == 0 && sps.SeparateColorPlane {
+		start = d.planesSeen&(1<<h.ColorPlaneID) != 0
 	}
 
 	reshaped := d.haveShape && shapeOf(sps) != d.shape
@@ -647,7 +647,7 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 		return errInvalidf("slice before the first picture")
 	}
 
-	d.selectPlane(int(h.ColourPlaneID))
+	d.selectPlane(int(h.ColorPlaneID))
 
 	if h.SliceType != SliceI {
 		maxPicNum := int32(sps.MaxFrameNum())

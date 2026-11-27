@@ -107,7 +107,7 @@ func ffmpegTrace(t *testing.T, path string) []traceUnit {
 
 			pos, _ := strconv.Atoi(f[1])
 			val, _ := strconv.ParseInt(f[3], 10, 64)
-			cur.fields = append(cur.fields, traceField{pos: pos, name: f[2], val: val})
+			cur.fields = append(cur.fields, traceField{pos: pos, name: strings.ReplaceAll(f[2], "colour", "color"), val: val})
 
 			continue
 		}
@@ -196,7 +196,7 @@ func spsFields(s *SPS) fields {
 		}
 
 		if s.ChromaFormatIDC == 3 {
-			f.addBool("separate_colour_plane_flag", s.SeparateColourPlane)
+			f.addBool("separate_color_plane_flag", s.SeparateColorPlane)
 		}
 	}
 
@@ -259,10 +259,10 @@ func vuiFields(v *vuiParameters, f fields) {
 	if v.videoSignalTypePresent {
 		f.add("video_format", int64(v.videoFormat))
 		f.addBool("video_full_range_flag", v.videoFullRange)
-		f.addBool("colour_description_present_flag", v.colourDescriptionPresent)
+		f.addBool("color_description_present_flag", v.colorDescriptionPresent)
 
-		if v.colourDescriptionPresent {
-			f.add("colour_primaries", int64(v.colourPrimaries))
+		if v.colorDescriptionPresent {
+			f.add("color_primaries", int64(v.colorPrimaries))
 			f.add("transfer_characteristics", int64(v.transferCharacteristics))
 			f.add("matrix_coefficients", int64(v.matrixCoefficients))
 		}
@@ -402,8 +402,8 @@ func sliceFields(h *SliceHeader, s *SPS, p *PPS, nal NALUnit) fields {
 	f.add("frame_num", int64(h.FrameNum))
 	f.add("slice_qp_delta", int64(h.SliceQpDelta))
 
-	if s.SeparateColourPlane {
-		f.add("colour_plane_id", int64(h.ColourPlaneID))
+	if s.SeparateColorPlane {
+		f.add("color_plane_id", int64(h.ColorPlaneID))
 	}
 
 	if !s.FrameMbsOnly {
@@ -819,5 +819,58 @@ func TestSliceGroupMapNeedsItsBits(t *testing.T) {
 
 	if grown := m1.TotalAlloc - m0.TotalAlloc; grown > 1<<20 {
 		t.Fatalf("%d bytes allocated for 16 truncated parameter sets", grown)
+	}
+}
+
+func TestColor(t *testing.T) {
+	cases := []struct {
+		name string
+		want Color
+	}{
+		{"color_full_709.264", Color{FullRange: true, Primaries: 5, Transfer: 6, Matrix: 1}},
+		{"p_cabac.264", Color{Primaries: 2, Transfer: 2, Matrix: 2}},
+	}
+
+	for _, c := range cases {
+		data, err := os.ReadFile(filepath.Join("testdata", c.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		d := Decoder{Threads: 1}
+
+		var pics []*Picture
+
+		for _, n := range SplitAnnexB(data) {
+			if n.Type == NALSPS {
+				s, err := ParseSPS(n.RBSP)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if got := s.Color(); got != c.want {
+					t.Errorf("%s: sequence color %+v, want %+v", c.name, got, c.want)
+				}
+			}
+
+			out, err := d.DecodeNAL(n)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			pics = append(pics, out...)
+		}
+
+		pics = append(pics, d.Flush()...)
+
+		if len(pics) == 0 {
+			t.Fatalf("%s: no pictures", c.name)
+		}
+
+		for _, p := range pics {
+			if p.Color != c.want {
+				t.Errorf("%s: picture color %+v, want %+v", c.name, p.Color, c.want)
+			}
+		}
 	}
 }

@@ -973,7 +973,7 @@ func redundantStream(t *testing.T, data []byte) []byte {
 
 			emit(n, spliceBits(n.RBSP, r.pos, nil, true))
 		case NALSlice, NALSliceIDR:
-			if sps == nil || sps.PicOrderCntType != 2 || !sps.FrameMbsOnly || sps.SeparateColourPlane {
+			if sps == nil || sps.PicOrderCntType != 2 || !sps.FrameMbsOnly || sps.SeparateColorPlane {
 				t.Fatal("the seed has to be progressive with POC type 2")
 			}
 

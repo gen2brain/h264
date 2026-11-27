@@ -28,6 +28,9 @@ type Picture struct {
 	// POC is the picture order count.
 	POC int
 
+	// Color is the color description of the sequence the picture belongs to.
+	Color Color
+
 	Y, Cb, Cr       []uint8
 	Y16, Cb16, Cr16 []uint16
 
@@ -298,7 +301,7 @@ func (d *Decoder) newPicture(s *SPS) *Picture {
 	wc, hc := 0, 0
 
 	switch {
-	case s.SeparateColourPlane:
+	case s.SeparateColorPlane:
 		wc, hc = w, h
 	case s.ChromaArrayType() != 0:
 		wc = w / int(s.SubWidthC())
@@ -309,6 +312,7 @@ func (d *Decoder) newPicture(s *SPS) *Picture {
 		Width: w, Height: h,
 		CropW: s.Width(), CropH: s.Height(),
 		ChromaFormat: int(s.ChromaArrayType()),
+		Color:        s.Color(),
 		BitDepth:     int(s.BitDepthY()),
 		BitDepthC:    int(s.BitDepthC()),
 		StrideY:      w,
@@ -316,7 +320,7 @@ func (d *Decoder) newPicture(s *SPS) *Picture {
 		WidthC:       wc,
 		HeightC:      hc,
 		pool:         &d.pool,
-		separate:     s.SeparateColourPlane,
+		separate:     s.SeparateColorPlane,
 	}
 
 	p.refs = 1
@@ -328,7 +332,7 @@ func (d *Decoder) newPicture(s *SPS) *Picture {
 		p.CropY = int(unitY * s.CropTop)
 	}
 
-	b := d.pool.get(p.geom(), s.SeparateColourPlane)
+	b := d.pool.get(p.geom(), s.SeparateColorPlane)
 
 	p.Y, p.Cb, p.Cr = b.y, b.cb, b.cr
 	p.Y16, p.Cb16, p.Cr16 = b.y16, b.cb16, b.cr16

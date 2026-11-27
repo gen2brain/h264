@@ -21,15 +21,15 @@ type vuiParameters struct {
 	sarWidth               uint16
 	sarHeight              uint16
 
-	overscanInfoPresent      bool
-	overscanAppropriate      bool
-	videoSignalTypePresent   bool
-	videoFormat              uint8
-	videoFullRange           bool
-	colourDescriptionPresent bool
-	colourPrimaries          uint8
-	transferCharacteristics  uint8
-	matrixCoefficients       uint8
+	overscanInfoPresent     bool
+	overscanAppropriate     bool
+	videoSignalTypePresent  bool
+	videoFormat             uint8
+	videoFullRange          bool
+	colorDescriptionPresent bool
+	colorPrimaries          uint8
+	transferCharacteristics uint8
+	matrixCoefficients      uint8
 
 	chromaLocInfoPresent      bool
 	chromaSampleLocTypeTop    uint32
@@ -66,7 +66,7 @@ type SPS struct {
 	ID            uint32
 
 	ChromaFormatIDC             uint32
-	SeparateColourPlane         bool
+	SeparateColorPlane          bool
 	BitDepthLumaMinus8          uint32
 	BitDepthChromaMinus8        uint32
 	QpprimeYZeroTransformBypass bool
@@ -102,7 +102,7 @@ type SPS struct {
 
 // ChromaArrayType is the variable of 7.4.2.1.1.
 func (s *SPS) ChromaArrayType() uint32 {
-	if s.SeparateColourPlane {
+	if s.SeparateColorPlane {
 		return 0
 	}
 
@@ -246,7 +246,7 @@ func ParseSPS(rbsp []byte) (*SPS, error) {
 		}
 
 		if s.ChromaFormatIDC == 3 {
-			s.SeparateColourPlane = c.bit() != 0
+			s.SeparateColorPlane = c.bit() != 0
 		}
 
 		s.BitDepthLumaMinus8 = c.ue()
@@ -363,6 +363,36 @@ func (s *SPS) validate() error {
 	return nil
 }
 
+// Color is the video signal type of E.2.1: whether samples use the full
+// range, and the color primaries, transfer characteristics and matrix
+// coefficients as code points of Table E-3, E-4 and E-5. A stream that does not
+// signal them gets limited range and 2, unspecified.
+type Color struct {
+	FullRange bool
+	Primaries uint8
+	Transfer  uint8
+	Matrix    uint8
+}
+
+// Color is the color description the sequence signals.
+func (s *SPS) Color() Color {
+	c := Color{Primaries: 2, Transfer: 2, Matrix: 2}
+
+	if !s.VUIPresent || !s.VUI.videoSignalTypePresent {
+		return c
+	}
+
+	c.FullRange = s.VUI.videoFullRange
+
+	if s.VUI.colorDescriptionPresent {
+		c.Primaries = s.VUI.colorPrimaries
+		c.Transfer = s.VUI.transferCharacteristics
+		c.Matrix = s.VUI.matrixCoefficients
+	}
+
+	return c
+}
+
 func parseVUI(c *getBits, v *vuiParameters) {
 	v.aspectRatioInfoPresent = c.bit() != 0
 	if v.aspectRatioInfoPresent {
@@ -384,9 +414,9 @@ func parseVUI(c *getBits, v *vuiParameters) {
 		v.videoFormat = uint8(c.bits(3))
 		v.videoFullRange = c.bit() != 0
 
-		v.colourDescriptionPresent = c.bit() != 0
-		if v.colourDescriptionPresent {
-			v.colourPrimaries = uint8(c.bits(8))
+		v.colorDescriptionPresent = c.bit() != 0
+		if v.colorDescriptionPresent {
+			v.colorPrimaries = uint8(c.bits(8))
 			v.transferCharacteristics = uint8(c.bits(8))
 			v.matrixCoefficients = uint8(c.bits(8))
 		}

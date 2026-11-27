@@ -44,7 +44,7 @@ type SliceHeader struct {
 	SliceType      SliceType
 	AllSameType    bool
 	PPSID          uint32
-	ColourPlaneID  uint32
+	ColorPlaneID   uint32
 
 	FrameNum    uint32
 	FieldPic    bool
@@ -121,11 +121,11 @@ func ParseSliceHeader(rbsp []byte, nal NALUnit, sps *SPS, pps *PPS) (*SliceHeade
 		return nil, errInvalidf("slice names picture parameter set %d, given %d", h.PPSID, pps.ID)
 	}
 
-	if sps.SeparateColourPlane {
-		h.ColourPlaneID = c.bits(2)
+	if sps.SeparateColorPlane {
+		h.ColorPlaneID = c.bits(2)
 
-		if h.ColourPlaneID > 2 {
-			return nil, errInvalidf("colour_plane_id %d", h.ColourPlaneID)
+		if h.ColorPlaneID > 2 {
+			return nil, errInvalidf("color_plane_id %d", h.ColorPlaneID)
 		}
 	}
 
