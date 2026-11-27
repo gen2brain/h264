@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func traceStreams(t *testing.T) []string {
@@ -871,6 +872,85 @@ func TestColor(t *testing.T) {
 			if p.Color != c.want {
 				t.Errorf("%s: picture color %+v, want %+v", c.name, p.Color, c.want)
 			}
+		}
+	}
+}
+
+func TestSARAndFrameDuration(t *testing.T) {
+	cases := []struct {
+		name     string
+		w, h     int
+		duration time.Duration
+	}{
+		{"sar_40_33.264", 40, 33, 33366666},
+		{"sar_7_5.264", 7, 5, 40 * time.Millisecond},
+		{"p_cabac.264", 1, 1, 40 * time.Millisecond},
+		{"grid_cabac.264", 0, 0, 0},
+	}
+
+	for _, c := range cases {
+		data, err := os.ReadFile(filepath.Join("testdata", c.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		d := Decoder{Threads: 1}
+
+		var pics []*Picture
+
+		for _, n := range SplitAnnexB(data) {
+			if n.Type == NALSPS {
+				s, err := ParseSPS(n.RBSP)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if w, h := s.SAR(); w != c.w || h != c.h {
+					t.Errorf("%s: SAR %d:%d, want %d:%d", c.name, w, h, c.w, c.h)
+				}
+
+				if got := s.FrameDuration(); got != c.duration {
+					t.Errorf("%s: frame duration %v, want %v", c.name, got, c.duration)
+				}
+			}
+
+			out, err := d.DecodeNAL(n)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			pics = append(pics, out...)
+		}
+
+		for _, p := range append(pics, d.Flush()...) {
+			if p.SARWidth != c.w || p.SARHeight != c.h {
+				t.Errorf("%s: picture SAR %d:%d, want %d:%d", c.name, p.SARWidth, p.SARHeight, c.w, c.h)
+			}
+		}
+	}
+
+	table := [17][2]int{
+		{0, 0}, {1, 1}, {12, 11}, {10, 11}, {16, 11}, {40, 33}, {24, 11}, {20, 11}, {32, 11},
+		{80, 33}, {18, 11}, {15, 11}, {64, 33}, {160, 99}, {4, 3}, {3, 2}, {2, 1},
+	}
+
+	for idc, want := range table {
+		s := &SPS{VUIPresent: true}
+		s.VUI.aspectRatioInfoPresent = true
+		s.VUI.aspectRatioIDC = uint8(idc)
+
+		if w, h := s.SAR(); w != want[0] || h != want[1] {
+			t.Errorf("aspect_ratio_idc %d: %d:%d, want %d:%d", idc, w, h, want[0], want[1])
+		}
+	}
+
+	for _, idc := range []uint8{17, 254} {
+		s := &SPS{VUIPresent: true}
+		s.VUI.aspectRatioInfoPresent = true
+		s.VUI.aspectRatioIDC = idc
+
+		if w, h := s.SAR(); w != 0 || h != 0 {
+			t.Errorf("reserved aspect_ratio_idc %d: %d:%d, want 0:0", idc, w, h)
 		}
 	}
 }

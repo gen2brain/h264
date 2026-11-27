@@ -1,5 +1,7 @@
 package avc
 
+import "time"
+
 type hrdParameters struct {
 	cpbCntMinus1 uint32
 	bitRateScale uint8
@@ -388,6 +390,43 @@ func (s *SPS) Color() Color {
 	}
 
 	return c
+}
+
+var sampleAspects = [17][2]int{
+	{0, 0}, {1, 1}, {12, 11}, {10, 11}, {16, 11}, {40, 33}, {24, 11}, {20, 11}, {32, 11},
+	{80, 33}, {18, 11}, {15, 11}, {64, 33}, {160, 99}, {4, 3}, {3, 2}, {2, 1},
+}
+
+// SAR is the sample aspect ratio of Table E-1, 0:0 when unspecified.
+func (s *SPS) SAR() (w, h int) {
+	v := &s.VUI
+
+	switch {
+	case !s.VUIPresent || !v.aspectRatioInfoPresent:
+		return 0, 0
+	case v.aspectRatioIDC == 255:
+		if v.sarWidth == 0 || v.sarHeight == 0 {
+			return 0, 0
+		}
+
+		return int(v.sarWidth), int(v.sarHeight)
+	case int(v.aspectRatioIDC) < len(sampleAspects):
+		a := sampleAspects[v.aspectRatioIDC]
+
+		return a[0], a[1]
+	}
+
+	return 0, 0
+}
+
+// FrameDuration is two ticks of the VUI timing, 0 when the stream has none.
+func (s *SPS) FrameDuration() time.Duration {
+	v := &s.VUI
+	if !s.VUIPresent || !v.timingInfoPresent || v.numUnitsInTick == 0 || v.timeScale == 0 {
+		return 0
+	}
+
+	return time.Duration(2 * uint64(v.numUnitsInTick) * uint64(time.Second) / uint64(v.timeScale))
 }
 
 func parseVUI(c *getBits, v *vuiParameters) {

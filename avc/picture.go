@@ -31,6 +31,9 @@ type Picture struct {
 	// Color is the color description of the sequence the picture belongs to.
 	Color Color
 
+	// SARWidth and SARHeight are the sample aspect ratio, 0:0 when unspecified.
+	SARWidth, SARHeight int
+
 	Y, Cb, Cr       []uint8
 	Y16, Cb16, Cr16 []uint16
 
@@ -324,6 +327,7 @@ func (d *Decoder) newPicture(s *SPS) *Picture {
 	}
 
 	p.refs = 1
+	p.SARWidth, p.SARHeight = s.SAR()
 
 	if s.FrameCropping {
 		unitX, unitY := s.cropUnits()
