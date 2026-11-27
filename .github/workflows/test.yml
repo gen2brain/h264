@@ -52,6 +52,8 @@ jobs:
           target: FuzzNALReader
         - pkg: ./mp4/
           target: FuzzOpen
+        - pkg: ./mkv/
+          target: FuzzOpen
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
