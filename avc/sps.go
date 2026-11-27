@@ -363,10 +363,7 @@ func (s *SPS) validate() error {
 	return nil
 }
 
-// Color is the video signal type of E.2.1: whether samples use the full
-// range, and the color primaries, transfer characteristics and matrix
-// coefficients as code points of Table E-3, E-4 and E-5. A stream that does not
-// signal them gets limited range and 2, unspecified.
+// Color is the video signal type of E.2.1, as code points of Table E-3 to E-5.
 type Color struct {
 	FullRange bool
 	Primaries uint8

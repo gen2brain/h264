@@ -188,10 +188,7 @@ func (m *rgbMatrix) row16(dst []uint8, y, cb, cr []uint16, shift, shiftC, hs uin
 	}
 }
 
-// ToRGBA converts the visible picture, the cropping rectangle, into dst at
-// dst.Rect.Min using the matrix and range in Color. A matrix the stream leaves
-// unspecified is taken as BT.709 above 1024x576 and BT.601 otherwise. Rows and
-// columns beyond either rectangle are left alone.
+// ToRGBA converts the cropped picture into dst, using Color.
 func (p *Picture) ToRGBA(dst *image.RGBA) {
 	w, h := min(p.CropW, dst.Rect.Dx()), min(p.CropH, dst.Rect.Dy())
 	if w <= 0 || h <= 0 {
