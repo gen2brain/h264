@@ -212,3 +212,28 @@ func dspInit() {
 	deblockChromaRowAsm = deblockChromaRowAVX2
 	deblockChromaColAsm = deblockChromaColAVX2
 }
+
+//go:noescape
+func rgbaRowAVX2(dst, y, cb, cr *uint8, n int, m *rgbMatrix)
+
+//go:noescape
+func rgba2RowAVX2(dst, y, cb, cr *uint8, n int, m *rgbMatrix)
+
+func rgbaRow(dst, y, cb, cr []uint8, m *rgbMatrix, half bool) int {
+	n := len(y) &^ 15
+	if !hasAVX2 || n == 0 {
+		return 0
+	}
+
+	_ = dst[4*n-1]
+
+	if half {
+		_, _ = cb[n/2-1], cr[n/2-1]
+		rgba2RowAVX2(&dst[0], &y[0], &cb[0], &cr[0], n, m)
+	} else {
+		_, _ = cb[n-1], cr[n-1]
+		rgbaRowAVX2(&dst[0], &y[0], &cb[0], &cr[0], n, m)
+	}
+
+	return n
+}

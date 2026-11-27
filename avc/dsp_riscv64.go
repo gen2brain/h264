@@ -188,3 +188,28 @@ func dspInit() {
 	deblockChromaRowAsm = deblockChromaRowRVV
 	deblockChromaColAsm = deblockChromaColRVV
 }
+
+//go:noescape
+func rgbaRowRVV(dst, y, cb, cr *uint8, n int, m *rgbMatrix)
+
+//go:noescape
+func rgba2RowRVV(dst, y, cb, cr *uint8, n int, m *rgbMatrix)
+
+func rgbaRow(dst, y, cb, cr []uint8, m *rgbMatrix, half bool) int {
+	n := len(y)
+	if n == 0 {
+		return 0
+	}
+
+	_ = dst[4*n-1]
+
+	if half {
+		_, _ = cb[(n-1)/2], cr[(n-1)/2]
+		rgba2RowRVV(&dst[0], &y[0], &cb[0], &cr[0], n, m)
+	} else {
+		_, _ = cb[n-1], cr[n-1]
+		rgbaRowRVV(&dst[0], &y[0], &cb[0], &cr[0], n, m)
+	}
+
+	return n
+}

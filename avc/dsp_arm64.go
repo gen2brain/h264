@@ -188,3 +188,28 @@ func dspInit() {
 	deblockChromaRowAsm = deblockChromaRowNEON
 	deblockChromaColAsm = deblockChromaColNEON
 }
+
+//go:noescape
+func rgbaRowNEON(dst, y, cb, cr *uint8, n int, m *rgbMatrix)
+
+//go:noescape
+func rgba2RowNEON(dst, y, cb, cr *uint8, n int, m *rgbMatrix)
+
+func rgbaRow(dst, y, cb, cr []uint8, m *rgbMatrix, half bool) int {
+	n := len(y) &^ 7
+	if n == 0 {
+		return 0
+	}
+
+	_ = dst[4*n-1]
+
+	if half {
+		_, _ = cb[n/2-1], cr[n/2-1]
+		rgba2RowNEON(&dst[0], &y[0], &cb[0], &cr[0], n, m)
+	} else {
+		_, _ = cb[n-1], cr[n-1]
+		rgbaRowNEON(&dst[0], &y[0], &cb[0], &cr[0], n, m)
+	}
+
+	return n
+}
