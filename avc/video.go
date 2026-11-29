@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Samples is a track of length-prefixed AVC samples, as a container indexes it.
+// Samples is a track of AVC samples, length-prefixed with an avcC configuration or Annex B without one.
 type Samples interface {
 	Len() int
 	SampleTime(i int) (pts time.Duration, key bool)
@@ -41,18 +41,24 @@ type Video struct {
 	from    time.Duration
 }
 
-// NewVideo prepares s for decoding; it fails unless the first sample has an AVC configuration.
+// NewVideo prepares s for decoding; it fails unless the first sample with data has an AVC configuration or is Annex B.
 func NewVideo(s Samples) (*Video, error) {
 	if s.Len() == 0 {
 		return nil, errUnsupportedf("not an AVC track")
 	}
 
-	_, config, err := s.SampleData(0, nil)
-	if err != nil {
-		return nil, err
+	var (
+		data, config []byte
+		err          error
+	)
+
+	for i := 0; i < s.Len() && len(data) == 0; i++ {
+		if data, config, err = s.SampleData(i, nil); err != nil {
+			return nil, err
+		}
 	}
 
-	if _, err := ParseConfig(config); err != nil {
+	if _, err := ParseConfig(config); err != nil && !annexB(config) && !annexB(data) {
 		return nil, errUnsupportedf("not an AVC track")
 	}
 
@@ -165,27 +171,54 @@ func (v *Video) feed(i int) error {
 
 	v.buf = data
 
+	if len(data) == 0 {
+		return nil
+	}
+
 	if v.config == nil || !bytes.Equal(config, v.config) {
-		c, err := ParseConfig(config)
-		if err != nil {
+		var sets []NALUnit
+
+		if c, err := ParseConfig(config); err == nil {
+			for _, set := range slices.Concat(c.SPS, c.PPS) {
+				if nal, ok := ParseNAL(set); ok {
+					sets = append(sets, nal)
+				}
+			}
+
+			v.length = c.LengthSize
+		} else if annexB(config) {
+			sets = SplitAnnexB(config)
+			v.length = 0
+		} else if annexB(data) {
+			v.length = 0
+		} else {
 			return errUnsupportedf("sample %d has no AVC configuration", i)
 		}
 
-		for _, set := range slices.Concat(c.SPS, c.PPS) {
-			if nal, ok := ParseNAL(set); ok {
-				if err := v.decode(nal); err != nil {
-					return err
-				}
+		for _, nal := range sets {
+			if err := v.decode(nal); err != nil {
+				return err
 			}
 		}
 
 		v.config = append(v.config[:0], config...)
-		v.length = c.LengthSize
 	}
 
 	started := false
 
-	for b := data; len(b) > 0; {
+	if v.length == 0 {
+		for _, nal := range SplitAnnexB(data) {
+			if nal.Type.IsVCL() && v.startsPicture(nal) {
+				started = true
+			}
+
+			if err := v.decode(nal); err != nil {
+				return err
+			}
+		}
+	}
+
+	for b := data; v.length > 0 && len(b) > 0; {
 		if len(b) < v.length {
 			return errInvalidf("sample %d ends inside a NAL unit length", i)
 		}
@@ -223,6 +256,10 @@ func (v *Video) feed(i int) error {
 	}
 
 	return nil
+}
+
+func annexB(b []byte) bool {
+	return bytes.HasPrefix(b, []byte{0, 0, 1}) || bytes.HasPrefix(b, []byte{0, 0, 0, 1})
 }
 
 func (v *Video) decode(nal NALUnit) error {

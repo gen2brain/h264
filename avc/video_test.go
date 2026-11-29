@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gen2brain/demux/avi"
 	"github.com/gen2brain/demux/flv"
 	"github.com/gen2brain/demux/mkv"
 	"github.com/gen2brain/demux/mp4"
@@ -62,6 +63,22 @@ func openMKV(t testing.TB, path string) *mkv.File {
 	}
 
 	f, err := mkv.Open(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+
+	return f
+}
+
+func openAVI(t testing.TB, path string) *avi.File {
+	t.Helper()
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f, err := avi.Open(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatalf("%s: %v", path, err)
 	}
@@ -272,6 +289,92 @@ func TestVideoFLV(t *testing.T) {
 
 	compareFrameLines(t, videoFrameLines(t, track), want)
 	seekAll(t, track)
+}
+
+type annexBSamples struct {
+	data   [][]byte
+	keys   []bool
+	config []byte
+}
+
+func (a *annexBSamples) Len() int { return len(a.data) }
+
+func (a *annexBSamples) SampleTime(i int) (time.Duration, bool) {
+	return time.Duration(i) * 40 * time.Millisecond, a.keys[i]
+}
+
+func (a *annexBSamples) SampleData(i int, buf []byte) ([]byte, []byte, error) {
+	return a.data[i], a.config, nil
+}
+
+func splitPictures(t *testing.T, data []byte, inConfig bool) *annexBSamples {
+	t.Helper()
+
+	a := &annexBSamples{}
+
+	var pending []byte
+
+	for _, nal := range rawNALs(data) {
+		typ := NALType(nal[0] & 31)
+
+		if inConfig && (typ == NALSPS || typ == NALPPS) {
+			a.config = append(append(a.config, 0, 0, 0, 1), nal...)
+
+			continue
+		}
+
+		pending = append(append(pending, 0, 0, 1), nal...)
+
+		if typ.IsVCL() {
+			a.data = append(a.data, pending)
+			a.keys = append(a.keys, typ == NALSliceIDR)
+			pending = nil
+		}
+	}
+
+	return a
+}
+
+func TestVideoAnnexB(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "b_pyramid.264"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := annexBPictures(t, "b_pyramid.264")
+
+	for _, inConfig := range []bool{false, true} {
+		s := splitPictures(t, data, inConfig)
+		if len(s.data) != len(want) {
+			t.Fatalf("%d samples for %d pictures: the seed must have one slice per picture", len(s.data), len(want))
+		}
+
+		times, _ := decodeCounted(t, s, want)
+
+		for i := range times {
+			if times[i] != time.Duration(i)*40*time.Millisecond {
+				t.Fatalf("parameter sets in the config %v: times %v", inConfig, times)
+			}
+		}
+
+		seekAll(t, s)
+	}
+
+	gaps := splitPictures(t, data, false)
+	for _, at := range []int{0, 5} {
+		gaps.data = slices.Insert(gaps.data, at, []byte{})
+		gaps.keys = slices.Insert(gaps.keys, at, false)
+	}
+
+	decodeCounted(t, gaps, want)
+
+	avi := openAVI(t, filepath.Join("testdata", "video", "annexb.avi")).Video()
+	decodeCounted(t, avi, want)
+	seekAll(t, avi)
+
+	if _, err := NewVideo(&annexBSamples{data: [][]byte{{1, 2, 3}}, keys: []bool{true}}); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("a sample that is neither Annex B nor configured: %v", err)
+	}
 }
 
 type countedSamples struct {
