@@ -2,7 +2,7 @@
 [![Status](https://github.com/gen2brain/h264/actions/workflows/test.yml/badge.svg)](https://github.com/gen2brain/h264/actions)
 [![Go Reference](https://pkg.go.dev/badge/github.com/gen2brain/h264.svg)](https://pkg.go.dev/github.com/gen2brain/h264)
 
-[H.264/AVC](https://en.wikipedia.org/wiki/Advanced_Video_Coding) video decoder in pure Go, with MP4 and Matroska demuxers. No CGo, no dependencies.
+[H.264/AVC](https://en.wikipedia.org/wiki/Advanced_Video_Coding) video decoder in pure Go. No CGo, no dependencies.
 
 ### Usage
 
@@ -19,10 +19,10 @@ for _, nal := range avc.SplitAnnexB(data) {
 pics := d.Flush()
 ```
 
-Decode the video track of an MP4 or Matroska file:
+Decode the video track of an MP4, Matroska or FLV file, opened with [demux](https://github.com/gen2brain/demux):
 
 ```go
-f, err := mp4.Open(r, size) // or mkv.Open
+f, err := mp4.Open(r, size) // or mkv.Open, flv.Open
 v, err := avc.NewVideo(f.Video())
 
 for {
@@ -31,7 +31,7 @@ for {
 }
 ```
 
-Pictures come back in display order. The `mp4` and `mkv` packages do not depend on `avc` and can be used for other codecs.
+Pictures come back in display order.
 
 ### Supported
 
@@ -39,7 +39,6 @@ Pictures come back in display order. The `mp4` and `mkv` packages do not depend 
 - CAVLC and CABAC, I, P and B slices
 - 4:0:0, 4:2:0, 4:2:2 and 4:4:4, 8 to 14 bits
 - Interlaced video, PAFF and MBAFF
-- Progressive and fragmented MP4, and Matroska
 
 ### License
 
