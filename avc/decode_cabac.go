@@ -42,11 +42,7 @@ func (d *Decoder) decodeSliceDataCABAC(nal NALUnit, h *SliceHeader) error {
 	c.init(nal.RBSP)
 	c.skip(h.headerBits)
 
-	for c.pos()&7 != 0 {
-		if c.bit() != 1 {
-			return errInvalidf("cabac_alignment_one_bit")
-		}
-	}
+	c.skip(-c.pos() & 7)
 
 	qpY := 26 + d.activePPS.PicInitQpMinus26 + h.SliceQpDelta
 	if qpY < -d.bdOffsetY || qpY > 51 {

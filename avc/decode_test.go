@@ -997,6 +997,69 @@ func redundantStream(t *testing.T, data []byte) []byte {
 	return out
 }
 
+func TestCABACAlignmentZeroBits(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "p_cabac.264"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		sps     *SPS
+		pps     *PPS
+		stream  []byte
+		cleared int
+	)
+
+	for _, n := range SplitAnnexB(data) {
+		rbsp := n.RBSP
+
+		switch {
+		case n.Type == NALSPS:
+			sps, err = ParseSPS(n.RBSP)
+		case n.Type == NALPPS:
+			pps, err = ParsePPS(n.RBSP, sps)
+		case n.Type.IsVCL():
+			var h *SliceHeader
+
+			if h, err = ParseSliceHeader(n.RBSP, n, sps, pps); err == nil {
+				rbsp = bytes.Clone(n.RBSP)
+
+				for b := h.headerBits; b&7 != 0; b++ {
+					rbsp[b/8] &^= 1 << (7 - b%8)
+					cleared++
+				}
+			}
+		}
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		stream = append(stream, 0, 0, 0, 1, n.RefIDC<<5|byte(n.Type))
+		stream = append(stream, escapeRBSP(rbsp)...)
+	}
+
+	if cleared == 0 {
+		t.Fatal("no slice has cabac_alignment_one_bit")
+	}
+
+	want, _, err := decodeStreamWith(data, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, threads := range []int{1, 4} {
+		got, _, err := decodeStreamWith(stream, "", threads)
+		if err != nil {
+			t.Fatalf("%d threads: %v", threads, err)
+		}
+
+		if !bytes.Equal(got, want) {
+			t.Fatalf("%d threads: zero alignment bits changed the output at byte %d", threads, firstDiff(got, want))
+		}
+	}
+}
+
 func TestRedundantSlices(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("testdata", "p_cavlc.264"))
 	if err != nil {
@@ -1057,7 +1120,7 @@ func TestRedundantSlices(t *testing.T) {
 	}
 
 	if os.Getenv("SEED_UPDATE") != "" {
-		if err := os.WriteFile(filepath.Join("..", "mp4", "testdata", "redundant_cavlc.264"), stream, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join("testdata", "video", "redundant_cavlc.264"), stream, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
