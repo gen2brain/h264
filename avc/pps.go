@@ -38,6 +38,7 @@ type PPS struct {
 	Scaling scalingLists
 
 	hasExt bool
+	raw    []byte
 }
 
 // ParsePPS parses a picture parameter set from its RBSP.

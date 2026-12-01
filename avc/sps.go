@@ -100,6 +100,8 @@ type SPS struct {
 
 	VUIPresent bool
 	VUI        vuiParameters
+
+	raw []byte
 }
 
 // ChromaArrayType is the variable of 7.4.2.1.1.
@@ -371,6 +373,51 @@ type Color struct {
 	Primaries uint8
 	Transfer  uint8
 	Matrix    uint8
+}
+
+// MaxDecFrameBuffering is the size of the decoded picture buffer in frames.
+func (s *SPS) MaxDecFrameBuffering() int {
+	if s.VUIPresent && s.VUI.bitstreamRestriction {
+		return min(max(int(s.VUI.maxDecFrameBuffering), 1), 16)
+	}
+
+	var mbs int
+
+	switch s.LevelIDC {
+	case 9:
+		mbs = 396
+	case 10:
+		mbs = 396
+	case 11:
+		mbs = 900
+		if s.ConstraintSet&0x10 != 0 && s.ProfileIDC != 100 && s.ProfileIDC != 110 && s.ProfileIDC != 122 && s.ProfileIDC != 244 {
+			mbs = 396
+		}
+	case 12, 13, 20:
+		mbs = 2376
+	case 21:
+		mbs = 4752
+	case 22, 30:
+		mbs = 8100
+	case 31:
+		mbs = 18000
+	case 32:
+		mbs = 20480
+	case 40, 41:
+		mbs = 32768
+	case 42:
+		mbs = 34816
+	case 50:
+		mbs = 110400
+	case 51, 52:
+		mbs = 184320
+	case 60, 61, 62:
+		mbs = 696320
+	default:
+		return 16
+	}
+
+	return min(max(mbs/int(s.PicWidthInMbs()*s.FrameHeightInMbs()), 1), 16)
 }
 
 // Color is the color description the sequence signals.

@@ -876,6 +876,40 @@ func TestColor(t *testing.T) {
 	}
 }
 
+func TestMaxDecFrameBuffering(t *testing.T) {
+	size := func(level uint8, w, h uint32) *SPS {
+		return &SPS{ProfileIDC: 100, LevelIDC: level, PicWidthInMbsMinus1: w/16 - 1, PicHeightInMapUnitsMinus1: (h+15)/16 - 1, FrameMbsOnly: true}
+	}
+
+	vui := size(40, 1920, 1080)
+	vui.VUIPresent = true
+	vui.VUI.bitstreamRestriction = true
+	vui.VUI.maxDecFrameBuffering = 3
+
+	oneB := size(11, 176, 144)
+	oneB.ProfileIDC, oneB.ConstraintSet = 66, 0x10
+
+	cases := []struct {
+		name string
+		s    *SPS
+		want int
+	}{
+		{"vui", vui, 3},
+		{"1080p level 4", size(40, 1920, 1080), 4},
+		{"2160p level 5.1", size(51, 3840, 2160), 5},
+		{"cif level 3", size(30, 352, 288), 16},
+		{"qcif level 1b", oneB, 4},
+		{"qcif level 1.1", size(11, 176, 144), 9},
+		{"unknown level", size(99, 1920, 1080), 16},
+	}
+
+	for _, c := range cases {
+		if got := c.s.MaxDecFrameBuffering(); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
 func TestSARAndFrameDuration(t *testing.T) {
 	cases := []struct {
 		name     string

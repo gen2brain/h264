@@ -71,6 +71,7 @@ package avc
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 )
 
@@ -217,6 +218,9 @@ type Decoder struct {
 
 	// Threads bounds the pictures decoded at once: zero is GOMAXPROCS, one is serial.
 	Threads int
+
+	// Accel decodes the slices when it is set. Set it before the first NAL unit.
+	Accel Accelerator
 
 	noDeblock bool
 
@@ -421,6 +425,7 @@ func (d *Decoder) DecodeNAL(nal NALUnit) ([]*Picture, error) {
 			return nil, err
 		}
 
+		s.raw = slices.Clone(nal.Raw)
 		d.sps[s.ID] = s
 
 		return nil, nil
@@ -430,6 +435,7 @@ func (d *Decoder) DecodeNAL(nal NALUnit) ([]*Picture, error) {
 			return nil, err
 		}
 
+		p.raw = slices.Clone(nal.Raw)
 		d.pps[p.ID] = p
 
 		return nil, nil
@@ -650,7 +656,18 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 			d.buf.fillFrameNumGap(int32(h.FrameNum), int32(sps.MaxFrameNum()))
 		}
 
-		d.startPicture(sps, h, idr, nal.RefIDC)
+		if err := d.startPicture(sps, h, idr, nal.RefIDC); err != nil {
+			return err
+		}
+
+		if d.Accel != nil {
+			if err := d.accelBegin(pps); err != nil {
+				d.curFrame.release()
+				d.cur, d.curFrame = nil, nil
+
+				return err
+			}
+		}
 	}
 
 	if d.cur == nil {
@@ -711,6 +728,10 @@ func (d *Decoder) decodeSlice(nal NALUnit) error {
 	} else {
 		d.listScratch[0] = d.listScratch[0][:0]
 		d.listScratch[1] = d.listScratch[1][:0]
+	}
+
+	if d.Accel != nil {
+		return d.accelSlice(nal, h, pps)
 	}
 
 	if len(d.slices) >= 1<<16-1 {
@@ -1066,8 +1087,10 @@ func (d *Decoder) sizeBufs() {
 	}
 }
 
-func (d *Decoder) startPicture(s *SPS, h *SliceHeader, idr bool, refIDC uint8) {
-	d.sizeBufs()
+func (d *Decoder) startPicture(s *SPS, h *SliceHeader, idr bool, refIDC uint8) error {
+	if d.Accel == nil {
+		d.sizeBufs()
+	}
 
 	d.fieldPic = h.FieldPic
 
@@ -1086,6 +1109,17 @@ func (d *Decoder) startPicture(s *SPS, h *SliceHeader, idr bool, refIDC uint8) {
 	default:
 		d.dropPending()
 		d.curFrame = d.newPicture(s)
+
+		if d.Accel != nil {
+			surface, err := d.Accel.NewSurface(s)
+			if err != nil {
+				d.curFrame = nil
+
+				return err
+			}
+
+			d.curFrame.Surface = surface
+		}
 	}
 
 	d.mbaff = h.MbaffFrame(s)
@@ -1099,7 +1133,7 @@ func (d *Decoder) startPicture(s *SPS, h *SliceHeader, idr bool, refIDC uint8) {
 		d.curFrame.fieldCoded = true
 	}
 
-	d.deferSlices = d.workers() > 1
+	d.deferSlices = d.workers() > 1 && d.Accel == nil
 	d.waiting = d.deferSlices
 
 	if d.deferSlices {
@@ -1173,8 +1207,18 @@ func (d *Decoder) startPicture(s *SPS, h *SliceHeader, idr bool, refIDC uint8) {
 		d.curFrame.POC = int(d.curPOC)
 	}
 
+	if !d.fieldPic || d.bottom == parTop {
+		d.curFrame.pocs[0] = int(top)
+	}
+
+	if !d.fieldPic || d.bottom == parBot {
+		d.curFrame.pocs[1] = int(bot)
+	}
+
 	d.curRef = refIDC != 0
 	d.curHeader = *h
+
+	return nil
 }
 
 func (d *Decoder) dropPending() {
@@ -1182,7 +1226,9 @@ func (d *Decoder) dropPending() {
 		return
 	}
 
-	d.pending.zeroField(1 - d.pendingParity)
+	if d.Accel == nil {
+		d.pending.zeroField(1 - d.pendingParity)
+	}
 
 	if p := d.pending.prog; p != nil {
 		p.publishDecoded(1-d.pendingParity, progressDone)
@@ -1202,7 +1248,13 @@ func (d *Decoder) finishPicture() error {
 		return nil
 	}
 
-	err := d.dispatch()
+	var err error
+
+	if d.Accel != nil {
+		err = d.Accel.End()
+	} else {
+		err = d.dispatch()
+	}
 
 	pic := d.cur
 	d.cur = nil
@@ -1230,6 +1282,7 @@ func (d *Decoder) finishPicture() error {
 		frame.POC = 0
 		d.curPOC = 0
 		d.pocTop, d.pocBot = 0, 0
+		frame.pocs = [2]int{}
 	}
 
 	fieldPic, bottom := d.fieldPic, d.bottom

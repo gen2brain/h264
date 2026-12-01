@@ -37,6 +37,9 @@ type Picture struct {
 	Y, Cb, Cr       []uint8
 	Y16, Cb16, Cr16 []uint16
 
+	// Surface is the accelerator's memory, which holds the picture instead of the planes.
+	Surface any
+
 	StrideY, StrideC int
 	WidthC, HeightC  int
 
@@ -58,6 +61,9 @@ type Picture struct {
 	refs int32
 
 	prog *progress
+
+	accel Accelerator
+	pocs  [2]int
 }
 
 func (p *Picture) plane(id int) *Picture {
@@ -137,6 +143,12 @@ func (p *Picture) field(bottom int) *Picture {
 	f.StrideY = p.StrideY * 2
 	f.StrideC = p.StrideC * 2
 
+	if p.accel != nil {
+		p.fields[bottom] = f
+
+		return f
+	}
+
 	if p.Y16 != nil {
 		f.Y16 = p.Y16[bottom*p.StrideY:]
 		f.Cb16 = p.Cb16[bottom*p.StrideC:]
@@ -176,6 +188,15 @@ func (p *Picture) release() {
 	}
 
 	if atomic.AddInt32(&p.refs, -1) > 0 {
+		return
+	}
+
+	if p.accel != nil {
+		p.accel.FreeSurface(p.Surface)
+		p.Surface = nil
+		p.views = [3]*Picture{}
+		p.fields = [2]*Picture{}
+
 		return
 	}
 
@@ -334,6 +355,12 @@ func (d *Decoder) newPicture(s *SPS) *Picture {
 
 		p.CropX = int(unitX * s.CropLeft)
 		p.CropY = int(unitY * s.CropTop)
+	}
+
+	if d.Accel != nil {
+		p.accel = d.Accel
+
+		return p
 	}
 
 	b := d.pool.get(p.geom(), s.SeparateColorPlane)

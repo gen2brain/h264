@@ -1930,3 +1930,311 @@ func TestReset(t *testing.T) {
 		}
 	}
 }
+
+var errAccel = errors.New("accelerator")
+
+type fakeSurface struct {
+	id    int
+	freed bool
+}
+
+type fakeAccel struct {
+	t *testing.T
+
+	failAt int
+	calls  int
+	live   int
+	ids    int
+
+	open    bool
+	pending *fakeSurface
+	pocs    map[*fakeSurface][2]int
+	missing int
+	refs    int
+
+	pictures []*AccelPicture
+	slices   [][]byte
+}
+
+func (a *fakeAccel) step() error {
+	a.calls++
+
+	if a.calls == a.failAt {
+		return errAccel
+	}
+
+	return nil
+}
+
+func (a *fakeAccel) NewSurface(*SPS) (any, error) {
+	if err := a.step(); err != nil {
+		return nil, err
+	}
+
+	a.ids++
+	a.live++
+
+	return &fakeSurface{id: a.ids}, nil
+}
+
+func (a *fakeAccel) FreeSurface(surface any) {
+	s, ok := surface.(*fakeSurface)
+	if !ok || s.freed {
+		a.t.Errorf("freed %v", surface)
+
+		return
+	}
+
+	s.freed = true
+	a.live--
+}
+
+func (a *fakeAccel) checkRefs(refs []AccelRef) {
+	for _, r := range refs {
+		s, ok := r.Surface.(*fakeSurface)
+		if !ok {
+			a.missing++
+
+			continue
+		}
+
+		a.refs++
+
+		if s.freed {
+			a.t.Errorf("reference to freed surface %d", s.id)
+		}
+
+		for i, used := range r.Used {
+			if want := a.pocs[s]; used && want != [2]int{} && r.POC != [2]int{} && r.POC[i] != want[i] {
+				a.t.Errorf("surface %d field %d: order count %d, want %d", s.id, i, r.POC[i], want[i])
+			}
+		}
+	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+
+	return 0
+}
+
+func (a *fakeAccel) Begin(p *AccelPicture) error {
+	if err := a.step(); err != nil {
+		return err
+	}
+
+	if a.open {
+		a.t.Error("picture inside a picture")
+	}
+
+	s, ok := p.Surface.(*fakeSurface)
+	if !ok || s.freed {
+		a.t.Errorf("picture into %v", p.Surface)
+	}
+
+	if len(p.SPSData) == 0 || p.SPSData[0]&0x1f != 7 || len(p.PPSData) == 0 || p.PPSData[0]&0x1f != 8 {
+		a.t.Errorf("parameter sets %x %x", p.SPSData, p.PPSData)
+	}
+
+	switch {
+	case p.Second && (a.pending == nil || a.pending != s):
+		a.t.Error("second field without its first")
+	case p.Field && !p.Second:
+		a.pending = s
+	}
+
+	a.checkRefs(p.Refs)
+
+	if a.pocs == nil {
+		a.pocs = map[*fakeSurface][2]int{}
+	}
+
+	poc := a.pocs[s]
+	if p.Second {
+		if i := 1 - btoi(p.Bottom); p.POC[i] != poc[i] {
+			a.t.Errorf("surface %d: first field's order count %d, want %d", s.id, p.POC[i], poc[i])
+		}
+	}
+
+	if !p.Field || !p.Bottom {
+		poc[0] = p.POC[0]
+	}
+
+	if !p.Field || p.Bottom {
+		poc[1] = p.POC[1]
+	}
+
+	a.pocs[s] = poc
+
+	a.open = true
+	a.pictures = append(a.pictures, p)
+
+	return nil
+}
+
+func (a *fakeAccel) Slice(s *AccelSlice) error {
+	if err := a.step(); err != nil {
+		return err
+	}
+
+	if !a.open {
+		a.t.Error("slice outside a picture")
+	}
+
+	a.checkRefs(s.List[0])
+	a.checkRefs(s.List[1])
+
+	a.slices = append(a.slices, bytes.Clone(s.Data))
+
+	return nil
+}
+
+func (a *fakeAccel) End() error {
+	a.open = false
+
+	return a.step()
+}
+
+func accelDecode(d *Decoder, data []byte) (pocs []int, err error) {
+	add := func(pics []*Picture) {
+		for _, p := range pics {
+			pocs = append(pocs, p.POC)
+			p.Release()
+		}
+	}
+
+	for _, nal := range SplitAnnexB(data) {
+		pics, e := d.DecodeNAL(nal)
+		add(pics)
+
+		if err == nil {
+			err = e
+		}
+	}
+
+	add(d.Flush())
+	d.Reset()
+
+	return pocs, err
+}
+
+func TestAccelerator(t *testing.T) {
+	fields, refs := 0, 0
+
+	for _, path := range seedStreams(t) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		want, err := accelDecode(&Decoder{Threads: 1}, data)
+		if err != nil {
+			continue
+		}
+
+		for _, threads := range []int{1, 4} {
+			a := &fakeAccel{t: t}
+
+			got, err := accelDecode(&Decoder{Threads: threads, Accel: a}, data)
+			if err != nil {
+				t.Fatalf("%s: %v", path, err)
+			}
+
+			if !slices.Equal(got, want) {
+				t.Errorf("%s: pictures %v, want %v", path, got, want)
+			}
+
+			if a.live != 0 {
+				t.Errorf("%s: %d surfaces left", path, a.live)
+			}
+
+			refs += a.refs
+
+			if a.missing != 0 {
+				t.Errorf("%s: %d references without a surface", path, a.missing)
+			}
+
+			var units [][]byte
+
+			for _, nal := range SplitAnnexB(data) {
+				if nal.Type == NALSlice || nal.Type == NALSliceIDR {
+					units = append(units, nal.Raw)
+
+					if nal.Raw[0]&0x1f != byte(nal.Type) || !bytes.Equal(unescape(nal.Raw[1:]), nal.RBSP) {
+						t.Errorf("%s: raw bytes of another unit", path)
+					}
+				}
+			}
+
+			if !slices.EqualFunc(a.slices, units, bytes.Equal) {
+				t.Errorf("%s: %d slices, want %d, or other bytes", path, len(a.slices), len(units))
+			}
+
+			for _, p := range a.pictures {
+				if p.Field {
+					fields++
+				}
+			}
+		}
+	}
+
+	if fields == 0 || refs == 0 {
+		t.Errorf("%d fields and %d references in all streams", fields, refs)
+	}
+}
+
+func TestAcceleratorErrors(t *testing.T) {
+	for _, path := range seedStreams(t) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for k := 1; k <= 60; k++ {
+			a := &fakeAccel{t: t, failAt: k}
+
+			_, err := accelDecode(&Decoder{Accel: a}, data)
+
+			if a.calls < k {
+				break
+			}
+
+			if err != nil && !errors.Is(err, errAccel) && !errors.Is(err, ErrInvalid) && !errors.Is(err, ErrUnsupported) {
+				t.Errorf("%s: call %d: %v", path, k, err)
+			}
+
+			if a.live != 0 {
+				t.Errorf("%s: call %d: %d surfaces left", path, k, a.live)
+			}
+		}
+	}
+}
+
+func TestAcceleratorDamage(t *testing.T) {
+	rng := rand.New(rand.NewPCG(71, 72))
+
+	for _, path := range seedStreams(t) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for range 20 {
+			bad := bytes.Clone(data)
+
+			for range 1 + rng.IntN(8) {
+				bad[rng.IntN(len(bad))] ^= 1 << rng.IntN(8)
+			}
+
+			a := &fakeAccel{t: t}
+
+			_, _ = accelDecode(&Decoder{Accel: a, SizeLimit: 1 << 22}, bad)
+
+			if a.live != 0 {
+				t.Errorf("%s: %d surfaces left", path, a.live)
+			}
+		}
+	}
+}

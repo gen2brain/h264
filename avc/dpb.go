@@ -69,12 +69,13 @@ type refPic struct {
 
 	id int32
 
-	poc     int32
-	picNum  int32
-	longIdx int32
-	longNum int32
-	status  int
-	parity  int
+	poc      int32
+	picNum   int32
+	frameNum int32
+	longIdx  int32
+	longNum  int32
+	status   int
+	parity   int
 
 	fields [2]fieldRef
 }
@@ -123,12 +124,13 @@ func frameRef(e *dpbEntry) refPic {
 		frame: e.pic,
 		id:    e.id,
 
-		poc:     e.framePOC(),
-		picNum:  e.frameNumWrap,
-		longIdx: e.longIdx,
-		longNum: e.longIdx,
-		status:  e.frameStatus(),
-		parity:  parFrame,
+		poc:      e.framePOC(),
+		picNum:   e.frameNumWrap,
+		frameNum: e.frameNum,
+		longIdx:  e.longIdx,
+		longNum:  e.longIdx,
+		status:   e.frameStatus(),
+		parity:   parFrame,
 
 		fields: e.field,
 	}
@@ -153,12 +155,15 @@ func fieldRefPic(e *dpbEntry, p, bottom int) refPic {
 		frame: e.pic,
 		id:    e.id,
 
-		poc:     e.field[p].poc,
-		picNum:  e.field[p].picNum,
-		longIdx: e.longIdx,
-		longNum: longNum,
-		status:  e.field[p].status,
-		parity:  p,
+		poc:      e.field[p].poc,
+		picNum:   e.field[p].picNum,
+		frameNum: e.frameNum,
+		longIdx:  e.longIdx,
+		longNum:  longNum,
+		status:   e.field[p].status,
+		parity:   p,
+
+		fields: e.field,
 	}
 }
 

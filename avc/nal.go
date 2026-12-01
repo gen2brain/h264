@@ -44,6 +44,9 @@ type NALUnit struct {
 	Type   NALType
 	RefIDC uint8
 	RBSP   []byte
+
+	// Raw is the unit as it was in the stream, with its header byte.
+	Raw []byte
 }
 
 // ParseNAL parses a single NAL unit with a one-byte header and no framing.
@@ -56,6 +59,7 @@ func ParseNAL(data []byte) (NALUnit, bool) {
 		Type:   NALType(data[0] & 0x1f),
 		RefIDC: data[0] >> 5 & 0x03,
 		RBSP:   unescape(data[1:]),
+		Raw:    data,
 	}, true
 }
 
@@ -277,7 +281,7 @@ func (r *NALReader) Next() (NALUnit, error) {
 			rbsp = r.rbsp
 		}
 
-		return NALUnit{Type: NALType(data[0] & 0x1f), RefIDC: data[0] >> 5 & 0x03, RBSP: rbsp}, nil
+		return NALUnit{Type: NALType(data[0] & 0x1f), RefIDC: data[0] >> 5 & 0x03, RBSP: rbsp, Raw: data}, nil
 	}
 }
 
